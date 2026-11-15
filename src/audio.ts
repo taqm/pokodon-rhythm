@@ -59,10 +59,38 @@ export class Synth {
 		this.crewBus = this.ctx.createGain();
 		this.crewBus.connect(crewComp);
 
+		this.followPageVisibility();
+
 		const len = this.ctx.sampleRate;
 		this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
 		const data = this.noise.getChannelData(0);
 		for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+	}
+
+	/**
+	 * 画面から見えなくなったら音を止め、戻ったら再開する。
+	 * 止めないと PWA ではバックグラウンドでも鳴り続けることがある。
+	 * 曲の時刻は currentTime 基準なので、suspend 中は曲も判定もそのまま止まる。
+	 * iOS は操作なしの resume を拒むことがあるので、次のタップでも再開を試みる。
+	 */
+	private followPageVisibility(): void {
+		const sync = () => {
+			if (this.ctx.state === "closed") return;
+			if (document.hidden) void this.ctx.suspend();
+			else if (this.ctx.state !== "running") void this.ctx.resume();
+		};
+		const suspend = () => {
+			if (this.ctx.state !== "closed") void this.ctx.suspend();
+		};
+		document.addEventListener("visibilitychange", sync);
+		window.addEventListener("pagehide", suspend);
+		window.addEventListener("pointerdown", sync);
+		this.ctx.addEventListener("statechange", () => {
+			if (this.ctx.state !== "closed") return;
+			document.removeEventListener("visibilitychange", sync);
+			window.removeEventListener("pagehide", suspend);
+			window.removeEventListener("pointerdown", sync);
+		});
 	}
 
 	/** 音量スライダーの値（0〜1）を反映する。ブツッと鳴らないよう短く滑らかに変える */
