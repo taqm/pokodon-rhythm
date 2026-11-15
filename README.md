@@ -72,5 +72,5 @@ docker stop pokodon-voicevox
 
 ## 実機での注意
 
-- iOS は消音スイッチがオンでも鳴るよう `navigator.audioSession` を指定しているが、古い iOS では鳴らないことがある。
+- iOS は消音スイッチ（消音モード）がオンだと音が鳴らない。
 - Bluetooth イヤホンは遅延が大きい。判定がずれるときは右上メニューのタイミング調整を使う。

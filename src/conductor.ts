@@ -17,10 +17,6 @@ export class Conductor {
 
 	/** ユーザ操作のイベントハンドラ内で呼ぶこと（音声の再開に必要） */
 	constructor(songId: string) {
-		// iOS で消音スイッチがオンでも鳴るように再生カテゴリを指定する
-		const nav = navigator as Navigator & { audioSession?: { type: string } };
-		if (nav.audioSession) nav.audioSession.type = "playback";
-
 		this.synth = new Synth();
 		void this.synth.ctx.resume();
 		// 最初の応答は早くても 1 小節後なので、読み込みを待たずに始める
