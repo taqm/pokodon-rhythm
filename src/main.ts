@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { ZOOM } from "./hidpi";
 import { C, H, W } from "./palette";
-import { PlayScene } from "./scenes/PlayScene";
+import { MEDLEY_LABELS, PlayScene } from "./scenes/PlayScene";
 import { MUSIC_LABELS, TitleScene } from "./scenes/TitleScene";
 import { RANDOM_LABEL, SONGS } from "./songs";
 
@@ -19,6 +19,7 @@ const preloadText = [
 	RANDOM_LABEL.name,
 	RANDOM_LABEL.mood,
 	...Object.values(MUSIC_LABELS),
+	...Object.values(MEDLEY_LABELS),
 ].join("");
 await Promise.allSettled([
 	document.fonts.load('900 20px "Zen Maru Gothic"', preloadText),

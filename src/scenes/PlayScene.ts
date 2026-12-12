@@ -16,6 +16,7 @@ import {
 	W,
 } from "../palette";
 import { BEATS_PER_BAR, FEVER_COMBO, type Judge, type PadId } from "../rhythm";
+import { BAR_STEPS } from "../songs";
 import { CREW_ROLES } from "../voiceLines";
 import {
 	clampVolume,
@@ -25,6 +26,14 @@ import {
 } from "../volume";
 
 const CREW_SIZE = CREW_ROLES.length;
+const MEDLEY_KEY = "pokodon.medley";
+export const MEDLEY_LABELS = {
+	next: "♪ 次の曲",
+	queued: "つぎの曲",
+	mode: "自動メドレー",
+	on: "オン",
+	off: "オフ",
+};
 
 const GROUND_Y = 540;
 const PAD_Y = 700;
@@ -58,6 +67,7 @@ export class PlayScene extends Phaser.Scene {
 	private ground!: Phaser.GameObjects.TileSprite;
 	private clouds: Phaser.GameObjects.Container[] = [];
 	private comboText!: Phaser.GameObjects.Text;
+	private songText!: Phaser.GameObjects.Text;
 	private gaugeFill!: Phaser.GameObjects.Graphics;
 	private gauge = { ratio: 0 };
 	private feverText!: Phaser.GameObjects.Text;
@@ -83,6 +93,12 @@ export class PlayScene extends Phaser.Scene {
 
 	init(data: { conductor: Conductor }): void {
 		this.conductor = data.conductor;
+		try {
+			this.conductor.medley.automatic =
+				localStorage.getItem(MEDLEY_KEY) === "on";
+		} catch {
+			// 保存先が使えない場合は手動で曲送りする
+		}
 		// 曲の途中から遊ぶとき、過ぎた拍に合わせてキャラを跳ねさせない
 		this.lastBeat = Math.floor(
 			this.conductor.songTime(performance.now()) / BEAT_SEC,
@@ -106,7 +122,6 @@ export class PlayScene extends Phaser.Scene {
 		this.beatBar = new BeatBar(this, 30, 128, W - 60, 56);
 		this.makeCrew();
 		this.makeTexts();
-		this.showSongName();
 		this.makePads();
 		this.makeEffects();
 		this.makeMenu();
@@ -205,7 +220,7 @@ export class PlayScene extends Phaser.Scene {
 			.setOrigin(0, 0.5);
 
 		const gx = 130;
-		const gw = W - 32 - gx - 52;
+		const gw = W - 164 - gx;
 		const track = this.add.graphics();
 		track.fillStyle(C.bg, 1);
 		track.fillRoundedRect(gx, 43, gw, 14, 7);
@@ -213,6 +228,17 @@ export class PlayScene extends Phaser.Scene {
 		this.gaugeFill.setData("max", gw);
 		this.drawGauge();
 
+		this.button(
+			W - 112,
+			50,
+			76,
+			MEDLEY_LABELS.next,
+			C.bg,
+			hex(C.textMid),
+			() => {
+				this.queueNextSong();
+			},
+		);
 		const menuBtn = this.add.container(W - 44, 50);
 		const mb = this.add.circle(0, 0, 22, C.bg);
 		const dots = this.add.graphics();
@@ -249,6 +275,15 @@ export class PlayScene extends Phaser.Scene {
 	}
 
 	private makeTexts(): void {
+		this.songText = this.add
+			.text(W / 2, 610, "", {
+				fontFamily: FONT,
+				fontSize: "16px",
+				fontStyle: "700",
+				color: hex(C.textMid),
+			})
+			.setOrigin(0.5);
+
 		this.feverText = this.add
 			.text(W / 2, 236, "FEVER!", {
 				fontFamily: MONO,
@@ -297,31 +332,24 @@ export class PlayScene extends Phaser.Scene {
 		this.frame = this.add.graphics().setAlpha(0);
 	}
 
-	/** 今回の曲名を少しだけ出す（ランダムで選ばれたときに何の曲か分かるように） */
-	private showSongName(): void {
-		const label = this.add
-			.text(W / 2, 260, `きょく: ${this.conductor.song.name}`, {
-				fontFamily: FONT,
-				fontSize: "16px",
-				fontStyle: "700",
-				color: hex(C.textMid),
-				backgroundColor: hex(C.card),
-				padding: { x: 16, y: 8 },
-			})
-			.setOrigin(0.5)
-			.setAlpha(0);
-		this.tweens.chain({
-			targets: label,
-			tweens: [
-				{ alpha: 1, y: 250, duration: 250, ease: "Quad.Out" },
-				{
-					alpha: 0,
-					delay: 1800,
-					duration: 400,
-					onComplete: () => label.destroy(),
-				},
-			],
-		});
+	private queueNextSong(): void {
+		const time = this.conductor.songTime(performance.now());
+		this.conductor.medley.request(time / (BEAT_SEC / 4));
+	}
+
+	/** 先読みで次の曲に切り替わっても、実際に聞こえるまでは予約表示を保つ */
+	private renderSong(beats: number): void {
+		const medley = this.conductor.medley;
+		const step = beats * 4;
+		if (medley.startStep > 0 && step < medley.startStep) return;
+		const queued = medley.due(step + BAR_STEPS);
+		const text = queued
+			? `${MEDLEY_LABELS.queued}　♪ ${medley.next.name}`
+			: `♪ ${medley.song.name}${medley.automatic ? "　・ メドレー" : ""}`;
+		if (this.songText.text === text) return;
+		this.songText
+			.setText(text)
+			.setColor(hex(queued ? PAD_COLOR.don.strong : C.textMid));
 	}
 
 	private makePads(): void {
@@ -441,6 +469,30 @@ export class PlayScene extends Phaser.Scene {
 				color: hex(C.text),
 			})
 			.setOrigin(0.5);
+		const medley = this.conductor.medley;
+		const toggle = this.add.container(W - 108, 546);
+		const track = this.add.graphics();
+		const state = heading(0, "").setPosition(0, 0).setOrigin(0.5);
+		const render = () => {
+			track.clear();
+			track.fillStyle(medley.automatic ? PAD_COLOR.shaka.base : C.bg, 1);
+			track.fillRoundedRect(-48, -22, 96, 44, 22);
+			state.setText(medley.automatic ? MEDLEY_LABELS.on : MEDLEY_LABELS.off);
+		};
+		render();
+		const hit = this.add
+			.rectangle(0, 0, 96, 48, 0, 0)
+			.setInteractive({ useHandCursor: true });
+		hit.on("pointerup", () => {
+			medley.automatic = !medley.automatic;
+			render();
+			try {
+				localStorage.setItem(MEDLEY_KEY, medley.automatic ? "on" : "off");
+			} catch {
+				// プライベートブラウズ等で保存できなくても、プレイ中の設定は有効
+			}
+		});
+		toggle.add([track, state, hit]);
 		this.menu.add([
 			dim,
 			card,
@@ -458,6 +510,8 @@ export class PlayScene extends Phaser.Scene {
 			this.button(W - 100, 482, 80, "+10", C.bg, hex(C.textMid), () =>
 				this.shiftOffset(10),
 			),
+			heading(546, MEDLEY_LABELS.mode),
+			toggle,
 			this.button(125, 610, 140, "タイトルへ", C.bg, hex(C.textMid), () =>
 				this.scene.start("title"),
 			),
@@ -595,9 +649,11 @@ export class PlayScene extends Phaser.Scene {
 			}
 		};
 		const key = (ev: KeyboardEvent) => {
-			const id = KEYS[ev.key.toLowerCase()];
-			if (!id || ev.repeat || this.menu.visible) return;
-			this.press(id, ev.timeStamp);
+			if (ev.repeat || this.menu.visible) return;
+			const name = ev.key.toLowerCase();
+			if (name === "n") this.queueNextSong();
+			const id = KEYS[name];
+			if (id) this.press(id, ev.timeStamp);
 		};
 		canvas.addEventListener("pointerdown", down);
 		window.addEventListener("keydown", key);
@@ -872,6 +928,7 @@ export class PlayScene extends Phaser.Scene {
 		const now = performance.now();
 		const t = this.conductor.songTime(now);
 		const beats = t / BEAT_SEC;
+		this.renderSong(beats);
 		const fever = this.conductor.rhythm.fever;
 		this.beatBar.setTime(beats, fever);
 		const phaseBar = Math.floor((beats + 0.5) / BEATS_PER_BAR);

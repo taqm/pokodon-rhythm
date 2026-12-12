@@ -10,7 +10,6 @@ const OFFSET_KEY = "pokodon.offsetMs";
 export class Conductor {
 	readonly synth: Synth;
 	readonly rhythm = new RhythmState(BEAT_SEC);
-	readonly song: Song;
 	private readonly backing: Backing;
 	offsetMs = loadOffset();
 
@@ -20,13 +19,13 @@ export class Conductor {
 		void this.synth.ctx.resume();
 		const startTime =
 			this.synth.ctx.currentTime + (mode === "play" ? 0.4 : 0.05);
-		this.song = findSong(songId);
 		this.backing = new Backing(
 			this.synth,
 			startTime,
 			BEAT_SEC,
-			this.song,
+			findSong(songId),
 			mode,
+			this.rhythm,
 		);
 		if (mode === "listen") this.backing.combo = FULL_COMBO;
 		else this.play();
@@ -51,6 +50,14 @@ export class Conductor {
 
 	get ctx(): AudioContext {
 		return this.synth.ctx;
+	}
+
+	get medley() {
+		return this.backing.medley;
+	}
+
+	get song(): Song {
+		return this.medley.song;
 	}
 
 	/** 伴奏の盛り上がりをコンボ数に合わせる */

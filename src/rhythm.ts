@@ -59,6 +59,11 @@ export class RhythmState {
 		return this.combo >= FEVER_COMBO;
 	}
 
+	/** コンボが途切れても、予約済みの歌い返しは小節の最後まで続く */
+	isResponseBar(bar: number): boolean {
+		return bar === this.responseBar;
+	}
+
 	tap(pad: PadId, t: number): TapResult {
 		const beatIndex = Math.round(t / this.beatSec);
 		const delta = t - beatIndex * this.beatSec;

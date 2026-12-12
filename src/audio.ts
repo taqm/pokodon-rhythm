@@ -1,8 +1,9 @@
 // 楽器・伴奏は Web Audio で合成する。掛け声だけは VOICEVOX で生成した音声を再生する。
+import { Medley } from "./medley";
 import { pluckString } from "./nylon";
 import { strikePiano } from "./piano";
-import { BPM, FEVER_COMBO, type PadId } from "./rhythm";
-import type { Song } from "./songs";
+import { BPM, FEVER_COMBO, type PadId, type RhythmState } from "./rhythm";
+import { BAR_STEPS, type Song } from "./songs";
 import {
 	CREW_ROLES,
 	type VoiceKind,
@@ -854,6 +855,7 @@ const CREW_JITTER = [0, 0.012, -0.008, 0.006, -0.012, 0.009];
 export class Backing {
 	private timer = 0;
 	private nextStep = 0;
+	readonly medley: Medley;
 	/** 今のコンボ数。増えるほど楽器が重なって盛り上がる */
 	combo = 0;
 
@@ -861,9 +863,16 @@ export class Backing {
 		private readonly synth: Synth<BaseAudioContext>,
 		public startTime: number,
 		private readonly beatSec: number,
-		private readonly song: Song,
+		song: Song,
 		public mode: "play" | "listen" = "play",
-	) {}
+		rhythm?: RhythmState,
+	) {
+		this.medley = new Medley(song, rhythm);
+	}
+
+	private get song(): Song {
+		return this.medley.song;
+	}
 
 	/** 盤の溝を読み出せるよう、おんがく室と同じ伴奏をステレオで 1 周ぶん作る */
 	static async renderRecord(song: Song, beatSec: number): Promise<AudioBuffer> {
@@ -905,6 +914,7 @@ export class Backing {
 	resumeAt(position: number): void {
 		this.startTime = this.synth.ctx.currentTime - position;
 		this.nextStep = Math.ceil(position / (this.beatSec / 4));
+		this.medley.rewind();
 		this.start();
 	}
 
@@ -912,7 +922,12 @@ export class Backing {
 		const step = this.beatSec / 4;
 		const horizon = this.synth.ctx.currentTime + 0.12;
 		while (this.startTime + this.nextStep * step < horizon) {
-			this.playStep(this.nextStep, this.startTime + this.nextStep * step);
+			const time = this.startTime + this.nextStep * step;
+			const remaining = BAR_STEPS - (this.nextStep % BAR_STEPS);
+			if (remaining <= 2 && this.medley.canSwitch(this.nextStep + remaining)) {
+				this.synth.snare(time, remaining === 2 ? 0.14 : 0.22);
+			}
+			this.playStep(this.medley.advance(this.nextStep), time);
 			this.nextStep++;
 		}
 	}
