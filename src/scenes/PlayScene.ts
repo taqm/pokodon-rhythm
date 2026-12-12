@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { BEAT_SEC, type Conductor } from "../conductor";
 import { applyHiDpi, ZOOM } from "../hidpi";
 import { BeatBar } from "../objects/BeatBar";
-import { Blob } from "../objects/Blob";
+import { parade } from "../objects/Parade";
 import {
 	C,
 	CHANT,
@@ -17,7 +17,6 @@ import {
 } from "../palette";
 import { BEATS_PER_BAR, FEVER_COMBO, type Judge, type PadId } from "../rhythm";
 import { BAR_STEPS } from "../songs";
-import { CREW_ROLES } from "../voiceLines";
 import {
 	clampVolume,
 	loadVolume,
@@ -25,7 +24,6 @@ import {
 	type VolumeKind,
 } from "../volume";
 
-const CREW_SIZE = CREW_ROLES.length;
 const MEDLEY_KEY = "pokodon.medley";
 export const MEDLEY_LABELS = {
 	next: "♪ 次の曲",
@@ -35,7 +33,6 @@ export const MEDLEY_LABELS = {
 	off: "オフ",
 };
 
-const GROUND_Y = 540;
 const PAD_Y = 700;
 const PAD_R = 58;
 const PAD_X: Record<PadId, number> = { don: 75, shaka: 210, poko: 345 };
@@ -55,17 +52,14 @@ interface Pad {
 export class PlayScene extends Phaser.Scene {
 	private conductor!: Conductor;
 	private beatBar!: BeatBar;
-	/** 子分。並び順は左から右で、音声の配役 crew0〜 と定位に対応する */
-	private crew: { pad: PadId; blob: Blob }[] = [];
 	private pads = new Map<PadId, Pad>();
 	private bursts = new Map<
 		PadId,
 		Phaser.GameObjects.Particles.ParticleEmitter
 	>();
+	private footsteps!: Phaser.GameObjects.Particles.ParticleEmitter;
 	private confetti!: Phaser.GameObjects.Particles.ParticleEmitter;
-	private skyFever!: Phaser.GameObjects.Rectangle;
-	private ground!: Phaser.GameObjects.TileSprite;
-	private clouds: Phaser.GameObjects.Container[] = [];
+	private skyFever = { alpha: 0 };
 	private comboText!: Phaser.GameObjects.Text;
 	private songText!: Phaser.GameObjects.Text;
 	private gaugeFill!: Phaser.GameObjects.Graphics;
@@ -108,19 +102,21 @@ export class PlayScene extends Phaser.Scene {
 		this.shownCombo = 0;
 		this.wasFever = false;
 		this.pending = [];
-		this.crew = [];
+		this.skyFever.alpha = 0;
 		this.pads.clear();
 		this.bursts.clear();
-		this.clouds = [];
 	}
 
 	create(): void {
 		applyHiDpi(this);
 		this.makeTextures();
-		this.makeBackground();
+		parade.arrange("play");
+		this.add
+			.graphics()
+			.fillStyle(C.bg, 1)
+			.fillRoundedRect(0, 580, W, H - 540, 28);
 		this.makeHud();
 		this.beatBar = new BeatBar(this, 30, 128, W - 60, 56);
-		this.makeCrew();
 		this.makeTexts();
 		this.makePads();
 		this.makeEffects();
@@ -158,44 +154,18 @@ export class PlayScene extends Phaser.Scene {
 		g.fillStyle(0xffffff, 1);
 		g.fillRect(0, 0, 8, 14);
 		g.generateTexture("chip", 8, 14);
-		g.clear();
-
-		g.fillStyle(C.ground, 1);
-		g.fillRect(0, 0, 80, 40);
-		g.fillStyle(C.groundLine, 1);
-		g.fillRect(0, 0, 80, 4);
-		g.fillRoundedRect(20, 18, 24, 6, 3);
-		g.generateTexture("ground", 80, 40);
-		g.destroy();
-	}
-
-	private makeBackground(): void {
-		this.cameras.main.setBackgroundColor(C.bg);
-		this.add.rectangle(0, 0, W, GROUND_Y, C.sky).setOrigin(0);
-		this.skyFever = this.add
-			.rectangle(0, 0, W, GROUND_Y, C.skyFever)
-			.setOrigin(0)
-			.setAlpha(0);
-
-		for (let i = 0; i < 3; i++) {
-			const cloud = this.add.container(80 + i * 150, 230 + (i % 2) * 50);
-			cloud.add([
-				this.add.ellipse(0, 0, 70, 34, 0xffffff),
-				this.add.ellipse(26, -10, 50, 36, 0xffffff),
-				this.add.ellipse(-24, 4, 44, 26, 0xffffff),
-			]);
-			cloud.setAlpha(0.9);
-			this.clouds.push(cloud);
+		for (const id of PAD_ORDER) {
+			g.clear();
+			for (const r of [4, 0]) {
+				g.fillStyle(r ? C.card : PAD_COLOR[id].strong);
+				g.fillEllipse(16, 43, 22 + 2 * r, 18 + 2 * r);
+				g.fillRoundedRect(22 - r, 6 - r, 6 + 2 * r, 38 + 2 * r, 3);
+				g.fillRoundedRect(23 - r, 6 - r, 19 + 2 * r, 11 + 2 * r, 5);
+				g.fillEllipse(38, 18, 10 + 2 * r, 15 + 2 * r);
+			}
+			g.generateTexture(`note-${id}`, 48, 58);
 		}
-
-		this.add.ellipse(80, GROUND_Y + 10, 380, 150, C.hillBack);
-		this.add.ellipse(380, GROUND_Y + 20, 360, 130, C.hillFront);
-		this.ground = this.add
-			.tileSprite(0, GROUND_Y, W, 40, "ground")
-			.setOrigin(0, 0);
-		this.add
-			.rectangle(0, GROUND_Y + 40, W, H - GROUND_Y - 40, C.bg)
-			.setOrigin(0);
+		g.destroy();
 	}
 
 	private makeHud(): void {
@@ -249,31 +219,6 @@ export class PlayScene extends Phaser.Scene {
 		mb.on("pointerup", () => this.openMenu(true));
 	}
 
-	private makeCrew(): void {
-		const sizes: Record<PadId, [number, number]> = {
-			don: [64, 56],
-			shaka: [56, 66],
-			poko: [54, 50],
-		};
-		// 6 人を前後 2 列に互い違いで並べる。後列は少し小さく奥に置く
-		for (let i = 0; i < CREW_SIZE; i++) {
-			const pad = PAD_ORDER[i % PAD_ORDER.length] ?? "don";
-			const back = i % 2 === 1;
-			const [w, h] = sizes[pad];
-			const k = back ? 0.82 : 1;
-			const blob = new Blob(
-				this,
-				W / 2 + (i - (CREW_SIZE - 1) / 2) * 58,
-				GROUND_Y + (back ? -10 : 8),
-				PAD_COLOR[pad].base,
-				w * k,
-				h * k,
-			);
-			blob.setDepth(back ? 1 : 2);
-			this.crew.push({ pad, blob });
-		}
-	}
-
 	private makeTexts(): void {
 		this.songText = this.add
 			.text(W / 2, 610, "", {
@@ -285,7 +230,7 @@ export class PlayScene extends Phaser.Scene {
 			.setOrigin(0.5);
 
 		this.feverText = this.add
-			.text(W / 2, 236, "FEVER!", {
+			.text(W / 2, 214, "FEVER!", {
 				fontFamily: MONO,
 				fontSize: "30px",
 				fontStyle: "500",
@@ -297,7 +242,7 @@ export class PlayScene extends Phaser.Scene {
 			.setAlpha(0);
 
 		this.chantText = this.add
-			.text(W / 2, 300, "", {
+			.text(W / 2, 259, "", {
 				fontFamily: FONT,
 				fontSize: "24px",
 				fontStyle: "900",
@@ -316,11 +261,13 @@ export class PlayScene extends Phaser.Scene {
 				fontSize: "16px",
 				fontStyle: "700",
 				color: hex(C.textMid),
+				stroke: "#ffffff",
+				strokeThickness: 4,
 			})
 			.setOrigin(0.5);
 
 		this.judgeText = this.add
-			.text(W / 2, 400, "", {
+			.text(W / 2, 249, "", {
 				fontFamily: MONO,
 				fontSize: "20px",
 				fontStyle: "500",
@@ -355,7 +302,7 @@ export class PlayScene extends Phaser.Scene {
 	private makePads(): void {
 		for (const id of PAD_ORDER) {
 			const view = this.add.container(PAD_X[id], PAD_Y);
-			const shadow = this.add.circle(0, 6, PAD_R, C.text, 0.15);
+			const shadow = this.add.circle(0, 10, PAD_R, C.text, 0.12);
 			const face = this.add.graphics();
 			this.drawPad(face, id, false);
 			const label = this.add
@@ -368,7 +315,7 @@ export class PlayScene extends Phaser.Scene {
 				.setOrigin(0.5);
 			const key = Object.entries(KEYS).find(([, p]) => p === id)?.[0] ?? "";
 			const hint = this.add
-				.text(0, 22, key.toUpperCase(), {
+				.text(0, 20, key.toUpperCase(), {
 					fontFamily: MONO,
 					fontSize: "12px",
 					color: "#ffffff",
@@ -388,15 +335,17 @@ export class PlayScene extends Phaser.Scene {
 		down: boolean,
 	): void {
 		g.clear();
-		g.fillStyle(down ? PAD_COLOR[id].strong : PAD_COLOR[id].base, 1);
-		g.fillCircle(0, down ? 4 : 0, PAD_R);
-		g.fillStyle(0xffffff, down ? 0.1 : 0.25);
-		g.fillEllipse(
-			-PAD_R * 0.3,
-			-PAD_R * 0.45 + (down ? 4 : 0),
-			PAD_R * 0.7,
-			PAD_R * 0.3,
-		);
+		const { base, strong } = PAD_COLOR[id];
+		const y = down ? 4 : -3;
+		g.fillStyle(strong).fillCircle(0, 6, PAD_R);
+		g.fillStyle(base).fillCircle(0, y, PAD_R);
+		g.lineStyle(3, C.card, 0.57).strokeCircle(0, y, PAD_R - 7);
+		g.lineStyle(2, strong, 0.64).strokeCircle(0, y, PAD_R - 10);
+		g.lineStyle(5, C.card, 0.42);
+		g.beginPath()
+			.arc(0, y, PAD_R - 14, 3.97, 4.58)
+			.strokePath();
+		if (down) g.fillStyle(strong, 0.46).fillCircle(0, y, PAD_R);
 	}
 
 	private makeEffects(): void {
@@ -413,6 +362,15 @@ export class PlayScene extends Phaser.Scene {
 			emitter.setDepth(5);
 			this.bursts.set(id, emitter);
 		}
+		this.footsteps = this.add.particles(0, 0, "star", {
+			speed: { min: 45, max: 105 },
+			angle: { min: 205, max: 335 },
+			scale: { start: 0.54, end: 0 },
+			lifespan: 325,
+			gravityY: 160,
+			tint: [C.card, 0xffd77b],
+			emitting: false,
+		});
 		this.confetti = this.add.particles(0, -20, "chip", {
 			x: { min: 0, max: W },
 			speedY: { min: 120, max: 220 },
@@ -687,6 +645,7 @@ export class PlayScene extends Phaser.Scene {
 		}
 
 		if (res.judge !== "miss" && !res.broke) {
+			this.showNotes(pad, false);
 			if (this.chantBar !== res.bar) {
 				this.chantBar = res.bar;
 				this.setPlayerLine("");
@@ -724,7 +683,13 @@ export class PlayScene extends Phaser.Scene {
 			const audioAt = this.conductor.audioTimeAt(at);
 			synth.padPhrase(p, audioAt, BEAT_SEC);
 			synth.crewChant(p, audioAt, BEAT_SEC, i === pads.length - 1);
-			this.pending.push({ at, fn: () => this.onCrewBeat(p, i, i === first) });
+			this.pending.push({
+				at,
+				fn: () => {
+					parade.sing(at / BEAT_SEC, p);
+					this.onCrewBeat(p, i, i === first);
+				},
+			});
 		});
 		if (!last) return;
 		const unison = pads.every((p) => p === null || p === last);
@@ -734,16 +699,36 @@ export class PlayScene extends Phaser.Scene {
 		synth.crewFinish(last, audioFinish, BEAT_SEC, fever);
 		this.pending.push({
 			at: finishAt,
-			fn: () => this.onFinish(last, unison),
+			fn: () => {
+				parade.sing(finishAt / BEAT_SEC);
+				this.onFinish(last, unison);
+			},
 		});
 	}
 
-	private onCrewBeat(pad: PadId, beat: number, first: boolean): void {
-		for (const c of this.crew) {
-			if (c.pad !== pad) continue;
-			c.blob.shout();
-			c.blob.hop();
+	private showNotes(pad: PadId | null, singing: boolean) {
+		for (const { pad: id, x, y } of parade.leaders) {
+			if (pad && pad !== id) continue;
+			const side = x < 72 || (x >= W / 2 && x < W - 72) ? 1 : -1;
+			const note = this.add
+				.image(x + side * 25, y - 26, `note-${id}`)
+				.setAngle(-side * 18);
+			note.setScale(singing ? 0.52 : 0.36);
+			this.tweens.add({
+				targets: note,
+				x: x + side * 42,
+				y: Math.max(300, y - (singing ? 87 : 60)),
+				angle: side * 21,
+				duration: 385,
+				ease: "Quad.Out",
+				onComplete: () => note.destroy(),
+			});
+			this.tweens.add({ targets: note, alpha: 0, delay: 230, duration: 140 });
 		}
+	}
+
+	private onCrewBeat(pad: PadId, beat: number, first: boolean): void {
+		this.showNotes(pad, true);
 		this.beatBar.mark(beat, PAD_COLOR[pad].base, "perfect");
 		const cur = first ? "" : this.chantText.text;
 		this.setChant(`${cur}${cur ? " " : ""}${CHANT[pad].hit}`);
@@ -754,12 +739,11 @@ export class PlayScene extends Phaser.Scene {
 		const words = this.chantText.text.split(" ");
 		words[words.length - 1] = CHANT[pad].finish;
 		this.setChant(words.join(" "), true);
+		this.showNotes(null, true);
 		this.beatBar.celebrate(PAD_COLOR[pad].base);
 		const fever = this.conductor.rhythm.fever;
-		for (const { pad: id, blob } of this.crew) {
-			blob.shout();
-			blob.hop();
-			this.bursts.get(id)?.explode(fever ? 10 : 5, blob.x, blob.y - 40);
+		for (const { pad: id, x, y } of parade.leaders) {
+			this.bursts.get(id)?.explode(fever ? 10 : 5, x, y);
 		}
 		this.cameras.main.shake(120, fever ? 0.008 : 0.004);
 		if (unison) {
@@ -783,7 +767,7 @@ export class PlayScene extends Phaser.Scene {
 	private onBroke(): void {
 		this.setChant("");
 		this.responseBar = Number.NaN;
-		for (const { blob } of this.crew) blob.droop();
+		parade.droop(this.conductor.songTime(performance.now()) / BEAT_SEC);
 		this.tweens.add({
 			targets: this.chantText,
 			x: { from: W / 2 - 8, to: W / 2 },
@@ -831,11 +815,15 @@ export class PlayScene extends Phaser.Scene {
 					: C.textDim;
 		t.setText(JUDGE_LABEL[judge]).setColor(hex(color));
 		this.tweens.killTweensOf(t);
-		t.setAlpha(1).setScale(1.4).setY(410);
+		// 歌い返しの途中に叩いたときも、判定で掛け声を隠さない
+		const y = judge === "miss" && this.chantText.text ? 560 : 248;
+		t.setAlpha(1)
+			.setScale(1.4)
+			.setY(y + 12);
 		this.tweens.add({
 			targets: t,
 			scale: 1,
-			y: 395,
+			y,
 			duration: 160,
 			ease: "Back.Out",
 		});
@@ -846,7 +834,9 @@ export class PlayScene extends Phaser.Scene {
 		const beat = beatIndex % BEATS_PER_BAR;
 		const fever = this.conductor.rhythm.fever;
 		this.beatBar.pulse(beat);
-		for (const { blob } of this.crew) blob.bounce(fever);
+		for (const { footX, footY } of parade.leaders) {
+			this.footsteps.explode(fever ? 5 : 2, footX, footY);
+		}
 
 		const g = this.frame;
 		g.clear();
@@ -924,10 +914,11 @@ export class PlayScene extends Phaser.Scene {
 		}
 	}
 
-	override update(_time: number, delta: number): void {
+	override update(): void {
 		const now = performance.now();
 		const t = this.conductor.songTime(now);
 		const beats = t / BEAT_SEC;
+		parade.frame(beats);
 		this.renderSong(beats);
 		const fever = this.conductor.rhythm.fever;
 		this.beatBar.setTime(beats, fever);
@@ -954,12 +945,10 @@ export class PlayScene extends Phaser.Scene {
 		}
 		this.renderCombo();
 
-		// コンボ中は行進しているように地面と雲を流す
-		const speed = this.conductor.rhythm.combo > 0 ? (fever ? 0.18 : 0.1) : 0.02;
-		this.ground.tilePositionX += speed * delta;
-		for (const c of this.clouds) {
-			c.x -= speed * delta * 0.3;
-			if (c.x < -60) c.x = W + 60;
-		}
+		parade.draw(beats, {
+			clock: this.conductor,
+			fever,
+			warmth: this.skyFever.alpha,
+		});
 	}
 }

@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { ZOOM } from "./hidpi";
-import { C, H, W } from "./palette";
+import { loadParade, parade } from "./objects/Parade";
+import { H, W } from "./palette";
 import { MEDLEY_LABELS, PlayScene } from "./scenes/PlayScene";
 import { MUSIC_LABELS, TitleScene } from "./scenes/TitleScene";
 import { RANDOM_LABEL, SONGS } from "./songs";
@@ -21,19 +22,40 @@ const preloadText = [
 	...Object.values(MUSIC_LABELS),
 	...Object.values(MEDLEY_LABELS),
 ].join("");
-await Promise.allSettled([
+const fonts = Promise.allSettled([
 	document.fonts.load('900 20px "Zen Maru Gothic"', preloadText),
 	document.fonts.load('700 20px "Zen Maru Gothic"', preloadText),
 	document.fonts.load('400 20px "Zen Maru Gothic"', preloadText),
 	document.fonts.load('500 20px "DM Mono"'),
 ]);
 
+try {
+	await Promise.all([fonts, loadParade()]);
+} catch (error) {
+	const game = document.getElementById("game");
+	if (game)
+		game.textContent =
+			"3D ステージを読み込めません。通信と WebGL 2 の設定を確認し、再読み込みしてください。";
+	throw error;
+}
+
 new Phaser.Game({
 	type: Phaser.AUTO,
 	parent: "game",
 	width: W * ZOOM,
 	height: H * ZOOM,
-	backgroundColor: C.bg,
+	transparent: true,
+	callbacks: {
+		postBoot(game) {
+			const fit = () =>
+				parade.resize(
+					game.scale.displaySize.width,
+					game.scale.displaySize.height,
+				);
+			game.scale.on(Phaser.Scale.Events.RESIZE, fit);
+			fit();
+		},
+	},
 	scale: {
 		mode: Phaser.Scale.FIT,
 		autoCenter: Phaser.Scale.CENTER_BOTH,

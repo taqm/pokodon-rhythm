@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { Backing, FULL_COMBO, Synth } from "../audio";
 import { BEAT_SEC, Conductor } from "../conductor";
 import { applyHiDpi, ZOOM } from "../hidpi";
-import { Blob } from "../objects/Blob";
+import { parade } from "../objects/Parade";
 import { C, FONT, H, hex, PAD_COLOR, PAD_ORDER, W } from "../palette";
 import { findSong, pickSong, RANDOM_LABEL, RANDOM_SONG, SONGS } from "../songs";
 import { TURN_SEC, Turntable, turnSeconds } from "../turntable";
@@ -35,47 +35,67 @@ export class TitleScene extends Phaser.Scene {
 
 	create(): void {
 		applyHiDpi(this);
-		this.cameras.main.setBackgroundColor(C.sky);
-		this.add.rectangle(W / 2, 420, W, 120, C.hillFront).setOrigin(0.5, 0);
-		this.add.ellipse(90, 430, 360, 160, C.hillBack);
-		this.add.ellipse(360, 440, 320, 140, C.hillFront);
-		this.add.rectangle(W / 2, 460, W, H - 460, C.bg).setOrigin(0.5, 0);
+		parade.arrange("title");
+		const panel = this.add.graphics();
+		panel.fillStyle(C.bg, 1).fillRoundedRect(0, 460, W, H - 420, 28);
+
+		const flags = this.add.graphics();
+		const lineY = (x: number) => 24 - 0.0005 * (x - W / 2) ** 2;
+		for (let i = 0; i < 12; i++) {
+			const x = (i + 0.5) * 35;
+			const y = lineY(x);
+			const { base, strong } =
+				PAD_COLOR[PAD_ORDER[i % PAD_ORDER.length] ?? "don"];
+			flags
+				.lineStyle(3, C.card)
+				.lineBetween(x - 18, lineY(x - 18), x + 18, lineY(x + 18));
+			flags
+				.fillStyle(base)
+				.fillTriangle(x - 14, lineY(x - 14), x + 14, lineY(x + 14), x, y + 24);
+			flags
+				.fillStyle(strong)
+				.fillTriangle(x, y, x + 14, lineY(x + 14), x, y + 24);
+		}
 
 		const title = this.add
-			.text(W / 2, 110, "ポコドン・リズム", {
+			.text(W / 2, 94, "ポコドン・リズム", {
 				fontFamily: FONT,
 				fontSize: "40px",
 				fontStyle: "900",
 				color: hex(PAD_COLOR.don.strong),
 				stroke: "#ffffff",
-				strokeThickness: 8,
+				strokeThickness: 11,
+				shadow: {
+					offsetY: 5,
+					color: "#c65380",
+					blur: 0,
+					stroke: true,
+					fill: false,
+				},
 			})
 			.setOrigin(0.5);
 		const hint = this.add
-			.text(W / 2, 172, "リズムよくボタンをおそう！", {
+			.text(W / 2, 150, "リズムよくボタンをおそう！", {
 				fontFamily: FONT,
 				fontSize: "16px",
 				fontStyle: "700",
 				color: hex(C.textMid),
+				stroke: "#ffffff",
+				strokeThickness: 5,
 			})
 			.setOrigin(0.5);
-
-		const crew = PAD_ORDER.map(
-			(pad, i) =>
-				new Blob(this, 120 + i * 90, 440, PAD_COLOR[pad].base, 70, 62),
-		);
-		const idle = this.time.addEvent({
-			delay: 500,
-			loop: true,
-			callback: () => {
-				for (const b of crew) b.bounce(false);
-			},
-		});
 
 		const btn = this.add.container(W / 2, 632);
 		const btnHalfWidth = 150;
 		const btnRadius = 30;
 		const bg = this.add.graphics();
+		bg.fillStyle(PAD_COLOR.don.strong, 1).fillRoundedRect(
+			-btnHalfWidth,
+			-btnRadius + 6,
+			btnHalfWidth * 2,
+			btnRadius * 2,
+			btnRadius,
+		);
 		bg.fillStyle(PAD_COLOR.don.base, 1);
 		bg.fillRoundedRect(
 			-btnHalfWidth,
@@ -83,6 +103,13 @@ export class TitleScene extends Phaser.Scene {
 			btnHalfWidth * 2,
 			btnRadius * 2,
 			btnRadius,
+		);
+		bg.lineStyle(2, C.card, 0.55).strokeRoundedRect(
+			-btnHalfWidth + 5,
+			-btnRadius + 5,
+			btnHalfWidth * 2 - 10,
+			btnRadius * 2 - 10,
+			btnRadius - 5,
 		);
 		const label = this.add
 			.text(0, 0, START_LABEL, {
@@ -126,12 +153,11 @@ export class TitleScene extends Phaser.Scene {
 		// 曲だけ聴いている間の選曲は、ゲーム用の選択や保存値に影響させない
 		let player: Turntable | null = null;
 		let drag: { id: number; angle: number | null } | null = null;
-		let lastBeat = -1;
+		const startTime = this.time.now;
 		const playSong = (id: string) => {
 			player?.stop();
 			player = new Turntable(id);
 			this.renderSong(id);
-			lastBeat = -1;
 			label.setText(MUSIC_LABELS.play);
 			hint.setText(MUSIC_LABELS.playing);
 		};
@@ -140,21 +166,22 @@ export class TitleScene extends Phaser.Scene {
 				player.stop();
 				player = null;
 				this.renderSong();
-				title.setText("ポコドン・リズム").setY(110);
-				hint.setText("リズムよくボタンをおそう！").setY(172);
+				title.setText("ポコドン・リズム").setY(94);
+				hint.setText("リズムよくボタンをおそう！").setY(150);
 				label.setText(START_LABEL);
 				musicLabel.setText(MUSIC_LABELS.open);
 				pulse.resume();
 			} else {
 				this.stopPreview();
 				playSong(pickSong(this.currentChoice()).id);
-				title.setText(MUSIC_LABELS.title).setY(76);
-				hint.setY(336);
+				title.setText(MUSIC_LABELS.title).setY(48);
+				hint.setY(309);
 				musicLabel.setText(MUSIC_LABELS.back);
 				pulse.pause();
 				btn.setScale(1);
 			}
-			idle.paused = !!player;
+			parade.arrange(player ? "music" : "title");
+			flags.setVisible(!player);
 			record.setVisible(!!player);
 			progress.setVisible(!!player);
 		};
@@ -167,8 +194,19 @@ export class TitleScene extends Phaser.Scene {
 			if (song) playSong(song.id);
 		};
 		const updateRecord = () => {
-			if (!player) return;
+			if (!player) {
+				const preview = this.preview;
+				const time = preview?.backing
+					? preview.synth.ctx.currentTime - preview.backing.startTime
+					: (this.time.now - startTime) / 1000;
+				parade.draw(time / BEAT_SEC, { clock: preview?.backing ?? this });
+				return;
+			}
 			const time = player.time;
+			parade.draw(time / BEAT_SEC, {
+				clock: player,
+				loopBeats: player.duration / BEAT_SEC,
+			});
 			if (drag) {
 				hint.setText(
 					`${time.toFixed(1)} / ${player.duration.toFixed(1)} ${MUSIC_LABELS.unit}`,
@@ -183,10 +221,6 @@ export class TitleScene extends Phaser.Scene {
 			progress.beginPath().arc(0, 0, 97, top, end).strokePath();
 			progress.fillStyle(PAD_COLOR.don.strong, 1);
 			progress.fillCircle(97 * Math.cos(end), 97 * Math.sin(end), drag ? 8 : 5);
-			const beat = time / BEAT_SEC;
-			if (Math.floor(beat) === lastBeat) return;
-			lastBeat = Math.floor(beat);
-			for (const b of crew) b.bounce(false);
 		};
 		this.events.on("update", updateRecord);
 
@@ -335,7 +369,7 @@ export class TitleScene extends Phaser.Scene {
 	private makeRecord(): Phaser.GameObjects.Graphics {
 		const disc = this.add
 			.graphics()
-			.setPosition(W / 2, 216)
+			.setPosition(W / 2, 188)
 			.setVisible(false);
 		disc.fillStyle(C.card, 1).fillCircle(0, 0, 100);
 		disc.fillStyle(C.text, 1).fillCircle(0, 0, 94);
@@ -364,6 +398,7 @@ export class TitleScene extends Phaser.Scene {
 		next: Phaser.Geom.Rectangle;
 	} {
 		const card = this.add.graphics();
+		card.fillStyle(C.border).fillRoundedRect(28, SELECT_Y - 34, W - 56, 76, 38);
 		card.fillStyle(C.card, 1);
 		card.fillRoundedRect(28, SELECT_Y - 38, W - 56, 76, 38);
 		this.add
@@ -392,6 +427,7 @@ export class TitleScene extends Phaser.Scene {
 
 		const arrow = (x: number, dir: -1 | 1) => {
 			const g = this.add.graphics();
+			g.fillStyle(PAD_COLOR.don.strong).fillCircle(x, SELECT_Y + 3, 22);
 			g.fillStyle(PAD_COLOR.don.base, 1);
 			g.fillCircle(x, SELECT_Y, 22);
 			g.fillStyle(0xffffff, 1);

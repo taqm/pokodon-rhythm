@@ -17,6 +17,17 @@ body {
 	touch-action: none;
 }
 
+#parade {
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	pointer-events: none;
+}
+
+#game canvas:not(#parade) {
+	position: relative;
+}
+
 /* 縦画面専用。ブラウザでは向きを強制できないので、横向きのスマホでは案内を重ねる */
 .rotate {
 	display: none;
