@@ -1,5 +1,5 @@
 // 楽器・伴奏は Web Audio で合成する。掛け声だけは VOICEVOX で生成した音声を再生する。
-import { FEVER_COMBO, type PadId } from "./rhythm";
+import { BPM, FEVER_COMBO, type PadId } from "./rhythm";
 import type { Song } from "./songs";
 import {
 	CREW_ROLES,
@@ -13,6 +13,8 @@ export class Synth {
 	readonly ctx: AudioContext;
 	/** BGM（伴奏・楽器・クリック）の出口。楽器の音は特に指定がなければここへ出す */
 	private readonly out: GainNode;
+	/** メロディ用のステレオディレイ。クリックや掛け声は通さない */
+	private readonly echo: BiquadFilterNode;
 	/** キャラの声の出口 */
 	private readonly voiceOut: GainNode;
 	private readonly noise: AudioBuffer;
@@ -45,6 +47,22 @@ export class Synth {
 		this.out = this.ctx.createGain();
 		this.out.gain.value = volumeToGain(loadVolume("bgm"));
 		this.out.connect(mix);
+		this.echo = this.ctx.createBiquadFilter();
+		this.echo.type = "lowpass";
+		this.echo.frequency.value = 2400;
+		// 付点 8 分ずつ左右に返す。フィードバックさせず、曲を切り替えた後に長く残さない
+		for (const [steps, pan, vol] of [
+			[3, -0.6, 0.22],
+			[6, 0.6, 0.11],
+		] as const) {
+			const delay = this.ctx.createDelay();
+			delay.delayTime.value = (60 / BPM / 4) * steps;
+			const gain = this.ctx.createGain();
+			gain.gain.value = vol;
+			const panner = this.ctx.createStereoPanner();
+			panner.pan.value = pan;
+			this.echo.connect(delay).connect(gain).connect(panner).connect(this.out);
+		}
 		this.voiceOut = this.ctx.createGain();
 		this.voiceOut.gain.value = volumeToGain(loadVolume("voice"));
 		this.voiceOut.connect(mix);
@@ -104,6 +122,23 @@ export class Synth {
 		g.gain.setValueAtTime(0.0001, t);
 		g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
 		g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+		g.connect(this.out);
+		return g;
+	}
+
+	/** 音価の間は芯を残し、離したところで減衰させる */
+	private sustain(
+		t: number,
+		vol: number,
+		dur: number,
+		hold: number,
+		release: number,
+	): GainNode {
+		const g = this.ctx.createGain();
+		g.gain.setValueAtTime(0, t);
+		g.gain.linearRampToValueAtTime(vol, t + 0.006);
+		g.gain.exponentialRampToValueAtTime(vol * hold, t + dur);
+		g.gain.exponentialRampToValueAtTime(0.0001, t + dur + release);
 		g.connect(this.out);
 		return g;
 	}
@@ -193,10 +228,16 @@ export class Synth {
 	}
 
 	/** やわらかく伸びる和音。ゆっくり立ち上げて、ほかの楽器の後ろに敷く */
-	pad(t: number, freqs: number[], dur: number, vol = 0.025): void {
+	pad(
+		t: number,
+		freqs: number[],
+		dur: number,
+		vol = 0.025,
+		wide = false,
+	): void {
 		const f = this.ctx.createBiquadFilter();
 		f.type = "lowpass";
-		f.frequency.value = 1400;
+		f.frequency.value = wide ? 950 : 1400;
 		const g = this.ctx.createGain();
 		g.gain.setValueAtTime(0.0001, t);
 		g.gain.exponentialRampToValueAtTime(vol, t + 0.12);
@@ -204,9 +245,17 @@ export class Synth {
 		g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 		f.connect(g);
 		g.connect(this.out);
-		for (const freq of freqs) {
-			for (const detune of [0.997, 1.003])
-				this.osc("sawtooth", t, dur, f, freq * detune);
+		for (const detune of [0.997, 1.003]) {
+			let dest: AudioNode = f;
+			if (wide) {
+				// ずらした 2 声を左右に振って中央の歌声に場所を空ける
+				const panner = this.ctx.createStereoPanner();
+				panner.pan.value = detune < 1 ? -0.65 : 0.65;
+				panner.connect(f);
+				dest = panner;
+			}
+			for (const freq of freqs)
+				this.osc("sawtooth", t, dur, dest, freq * detune);
 		}
 	}
 
@@ -301,6 +350,54 @@ export class Synth {
 	/** 丸いベース。ゆったりした曲用 */
 	roundBass(t: number, freq: number, dur: number, vol = 0.2): void {
 		this.osc("triangle", t, dur, this.env(t, vol, dur), freq);
+	}
+
+	/** 立ち上がりにだけ倍音を通し、次の音の直前で切るシンセベース */
+	synthBass(t: number, freq: number, dur: number): void {
+		const f = this.ctx.createBiquadFilter();
+		f.type = "lowpass";
+		f.Q.value = 3;
+		f.frequency.setValueAtTime(1500, t);
+		f.frequency.exponentialRampToValueAtTime(freq * 1.3, t + dur * 0.65);
+		f.connect(this.sustain(t, 0.075, dur * 0.7, 0.5, dur * 0.3));
+		this.osc("triangle", t, dur, f, freq);
+		this.osc("sawtooth", t, dur, f, freq);
+	}
+
+	/** 上下から音程が寄ってくるシンセ。長い音ほどゆっくりうねる */
+	glide(t: number, freq: number, dur: number, vol: number): void {
+		const g = this.sustain(t, vol, dur * 0.8, 0.65, dur * 0.2);
+		g.connect(this.echo);
+		const f = this.ctx.createBiquadFilter();
+		f.type = "lowpass";
+		f.frequency.setValueAtTime(freq * 3.5, t);
+		f.frequency.exponentialRampToValueAtTime(freq * 1.4, t + dur);
+		f.connect(g);
+		this.osc("sawtooth", t, dur, f, freq * 0.98, freq * 0.998);
+		this.osc("triangle", t, dur, f, freq * 1.012, freq * 1.002);
+	}
+
+	/** オルゴールの金属片。短い非整数倍音と少しずれたオクターブを重ねる */
+	musicBox(t: number, freq: number, dur: number, vol: number): void {
+		const g = this.sustain(t, vol, dur, 0.22, 0.35);
+		g.connect(this.echo);
+		this.osc("sine", t, dur + 0.35, g, freq);
+		this.osc("sine", t, 0.32, this.env(t, vol * 0.45, 0.32), freq * 2.008);
+		this.osc("sine", t, 0.09, this.env(t, vol * 0.24, 0.09), freq * 5.4);
+	}
+
+	/** ビブラフォン。打音が消えた後、余韻の音量がゆっくり揺れる */
+	vibes(t: number, freq: number, dur: number, vol: number): void {
+		const g = this.sustain(t, vol, dur, 0.32, 0.75);
+		g.connect(this.echo);
+		const tremolo = this.ctx.createGain();
+		const depth = this.ctx.createGain();
+		depth.gain.value = 0.18;
+		depth.connect(tremolo.gain);
+		this.osc("sine", t, dur + 0.75, depth, 4.2);
+		tremolo.connect(g);
+		this.osc("sine", t, dur + 0.75, tremolo, freq);
+		this.osc("sine", t, 0.24, this.env(t, vol * 0.28, 0.24), freq * 3.98);
 	}
 
 	/** スネア。胴鳴りも低くしすぎず、ドンのタムと帯域を分ける */
@@ -645,7 +742,9 @@ export class Backing {
 		const full = this.combo >= FULL_COMBO;
 		const fever = this.combo >= FEVER_COMBO;
 		const chordNotes = song.chords[loopStep] ?? [];
-		const chord = chordNotes.map(hz);
+		const wide =
+			song.comp === "chop" || song.comp === "bounce" || song.comp === "keys";
+		const chord = wide ? voiceChord(chordNotes) : chordNotes.map(hz);
 
 		// 拍の目印は高域のクリック。低域はドン（タム・キック）が使うので伴奏では鳴らさない。
 		// 判定の基準なのでスウィングさせない
@@ -665,18 +764,26 @@ export class Backing {
 		// 和音・伴奏の刻み・メロディはコンボに関係なく常に鳴らし、ミスしても曲として聴けるようにする
 		const prev = song.chords[(loopStep + song.steps - 1) % song.steps];
 		if (prev !== chordNotes) {
-			s.pad(t, chord, this.chordLength(loopStep) * sec, fever ? 0.03 : 0.022);
+			s.pad(
+				t,
+				chord,
+				this.chordLength(loopStep) * sec,
+				fever ? 0.03 : 0.022,
+				wide,
+			);
 		}
 
 		this.playComp(t, n, chord, sec);
-		const note = song.melody.get(loopStep);
+		const melody = song.melody.get(loopStep);
+		if (!melody) return;
+		const [note, len] = melody;
 		// 4 拍目はキメの掛け声が乗るので控えめにする
-		if (note) this.playLead(t, hz(note), beat === 3 ? 0.6 : 1, sec);
+		this.playLead(t, hz(note), beat === 3 ? 0.6 : 1, sec * len);
 
-		if (fever && note) {
+		if (fever) {
 			// コードの構成音から、メロディのすぐ下の音を選んでハモらせる
 			const harmony = harmonyBelow(note, chordNotes);
-			if (harmony) this.playLead(t, hz(harmony), 0.45, sec);
+			if (harmony) this.playLead(t, hz(harmony), 0.45, sec * len);
 			s.bell(t, hz(note) * 2, 0.035, 0.2);
 		}
 	}
@@ -706,6 +813,9 @@ export class Backing {
 			case "round":
 				s.roundBass(t, freq, dur * 0.9, 0.2);
 				break;
+			case "synth":
+				s.synthBass(t, freq, dur);
+				break;
 		}
 	}
 
@@ -728,6 +838,28 @@ export class Backing {
 				// 8 分で刻み、拍の頭だけ長く伸ばす
 				if (sixteenth === 0) s.guitar(t, chord, sec * 1.8, 0.03);
 				else if (sixteenth === 2) s.guitar(t, chord, sec * 0.8, 0.022);
+				break;
+			case "chop":
+				// 2 小節目は最後の一打を食わせる
+				if ([2, 5, 10, 14, 18, 21, 26, 29].includes(n % 32)) {
+					for (const freq of chord) s.brass(t, freq, sec * 2, 0.024);
+				}
+				break;
+			case "bounce":
+				// 裏拍でマリンバの低音と和音を交互に鳴らす
+				if (sixteenth === 2) {
+					const high = n % 8 >= 4;
+					const notes = high ? chord.slice(1) : chord.slice(0, 1);
+					for (const freq of notes) s.marimba(t, freq, high ? 0.065 : 0.09);
+				}
+				break;
+			case "keys":
+				// エレピを低い音から少しずつずらして弾く
+				if (n % 8 === 0 || n % 32 === 6) {
+					for (const [i, freq] of chord.entries()) {
+						s.epiano(t + i * 0.014, freq, sixteenth === 0 ? 0.065 : 0.035);
+					}
+				}
 				break;
 			case "none":
 				break;
@@ -757,6 +889,15 @@ export class Backing {
 				break;
 			case "saw":
 				s.sawLead(t, freq, sec * 1.7, 0.04 * level);
+				break;
+			case "glide":
+				s.glide(t, freq, sec, 0.068 * level);
+				break;
+			case "musicBox":
+				s.musicBox(t, freq, sec, 0.13 * level);
+				break;
+			case "vibes":
+				s.vibes(t, freq, sec, 0.105 * level);
 				break;
 		}
 	}
@@ -839,12 +980,49 @@ export class Backing {
 				if (fever && sixteenth === 0 && beat === 0) s.crash(t, 0.12);
 				if (fill) s.snare(t, 0.22);
 				break;
+			case "breaks":
+				if (sixteenth === 2) s.hat(t, 0.16, inBar === 10);
+				else if (groove && sixteenth !== 0) s.hat(t, 0.065);
+				if (backbeat) s.snare(t, groove ? 0.3 : 0.2);
+				if (groove && (inBar === 7 || loopStep % 32 === 25)) s.snare(t, 0.095);
+				if (fever && backbeat) s.clap(t, 0.18);
+				if (fill) s.snare(t, 0.2);
+				break;
+			case "swing":
+				if (sixteenth === 2) s.shaker(t, 0.16);
+				if (backbeat) s.clap(t, groove ? 0.24 : 0.14);
+				if (groove && inBar === 14) s.block(t, 1250, 0.11);
+				if (fever && sixteenth === 0) s.hat(t, 0.09);
+				if (fill) s.block(t, inBar === 14 ? 1568 : 2093, 0.1);
+				break;
+			case "half":
+				// ハーフタイム。クリックは 4 拍のまま、スネアは 3 拍目だけ
+				if (inBar === 8) {
+					s.noiseSnare(t, 0.17);
+					if (groove) s.clap(t + 0.012, 0.12);
+				}
+				if (sixteenth === 2) s.shaker(t, inBar === 6 ? 0.12 : 0.07);
+				if (fever && sixteenth === 0) s.hat(t, 0.065);
+				if (fill) s.shaker(t, 0.11);
+				break;
 		}
 	}
 }
 
 /** 打楽器が増えるコンボ数 */
 export const FULL_COMBO = 2;
+
+/** ルートはベースに任せ、上の音を 1 オクターブ下げてメロディの下に収める */
+function voiceChord(chord: number[]): number[] {
+	const ninth = chord[4];
+	const freqs = chord.slice(1).map((note) => {
+		// m9 の 9 度だけを下げると短 3 度と半音でぶつかるので、両方下げる
+		const lowerThird =
+			ninth !== undefined && ninth >= 72 && note + 11 === ninth;
+		return hz(note >= 72 || lowerThird ? note - 12 : note);
+	});
+	return freqs.sort((a, b) => a - b);
+}
 
 /** コードの構成音のうち、メロディより下で一番近い音（3〜9 半音下）を返す */
 function harmonyBelow(note: number, chord: number[]): number | null {

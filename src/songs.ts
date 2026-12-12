@@ -10,12 +10,19 @@ export type LeadKind =
 	| "brass"
 	| "epiano"
 	| "flute"
-	| "saw";
-/**
- * コンボ 1 以上で入る伴奏の刻み方。
- * stab: 裏拍の和音、arp: 16 分の分散和音、power: 歪んだギターの 8 分刻み、none: 伸びる和音だけ
- */
-export type CompKind = "stab" | "arp" | "power" | "none";
+	| "saw"
+	| "glide"
+	| "musicBox"
+	| "vibes";
+/** 伴奏の刻み方。none は伸びる和音だけ */
+export type CompKind =
+	| "stab"
+	| "arp"
+	| "power"
+	| "chop"
+	| "bounce"
+	| "keys"
+	| "none";
 /** 打楽器のセット */
 export type PercKind =
 	| "pop"
@@ -25,8 +32,11 @@ export type PercKind =
 	| "lofi"
 	| "march"
 	| "matsuri"
-	| "rock";
-export type BassKind = "pluck" | "chip" | "round";
+	| "rock"
+	| "breaks"
+	| "swing"
+	| "half";
+export type BassKind = "pluck" | "chip" | "round" | "synth";
 
 export interface SongSource {
 	id: string;
@@ -46,9 +56,12 @@ export interface SongSource {
 	chords: { A: string; B: string };
 	/**
 	 * 2 小節ぶんのメロディ。"ステップ:音名" をスペース区切りで並べる（ステップは 0〜31 の 16 分音符）。
+	 * "0:E5:3" のように末尾で長さを指定できる（単位は 16 分音符、省略時は 1）。
 	 * 曲は A1 A2 A1 A2 B1 B2 B1 B2 の順に並ぶ。
 	 */
 	phrases: { A1: string; A2: string; B1: string; B2: string };
+	/** 各メロの 7〜8 小節目だけ、2 回目の A2・B2 を差し替える */
+	endings?: { A: string; B: string };
 	/** 1 小節ぶんのベースの刻み。[ステップ, コードのルートからの半音数, 長さ（ステップ数）] */
 	bassPattern: [number, number, number][];
 }
@@ -67,8 +80,8 @@ export interface Song {
 	steps: number;
 	/** ステップごとのコード構成音（MIDI ノート番号） */
 	chords: number[][];
-	/** ステップ → メロディの音高 */
-	melody: Map<number, number>;
+	/** ステップ → [音高, 長さ] */
+	melody: Map<number, [number, number]>;
 	/** ステップ → [音高, 長さ] */
 	bass: Map<number, [number, number]>;
 }
@@ -93,6 +106,8 @@ const CHORD_QUALITY: Record<string, number[]> = {
 	"7": [0, 4, 7, 10],
 	m7: [0, 3, 7, 10],
 	maj7: [0, 4, 7, 11],
+	m9: [0, 3, 7, 10, 14],
+	maj9: [0, 4, 7, 11, 14],
 	"5": [0, 7, 12],
 };
 
@@ -129,15 +144,24 @@ function bassRoot(chord: number[]): number {
 	return 48 + (root % 12);
 }
 
-function parsePhrase(src: string, where: string): Map<number, number> {
-	const notes = new Map<number, number>();
+function parsePhrase(src: string, where: string): Song["melody"] {
+	const notes: Song["melody"] = new Map();
 	for (const token of src.trim().split(/\s+/)) {
-		const [stepText = "", name = ""] = token.split(":");
+		const [stepText = "", name = "", lenText = "1", extra] = token.split(":");
 		const step = Number(stepText);
 		if (!Number.isInteger(step) || step < 0 || step >= BAR_STEPS * 2) {
 			throw new Error(`${where} のステップが不正: ${token}`);
 		}
-		notes.set(step, noteToMidi(name));
+		const len = Number(lenText);
+		if (
+			extra !== undefined ||
+			!Number.isInteger(len) ||
+			len < 1 ||
+			step + len > BAR_STEPS * 2
+		) {
+			throw new Error(`${where} の音の長さが不正: ${token}`);
+		}
+		notes.set(step, [noteToMidi(name), len]);
 	}
 	return notes;
 }
@@ -167,16 +191,18 @@ export function compileSong(src: SongSource): Song {
 		B: parseSection(src.chords.B, `${src.id} の B`),
 	};
 	const chords: number[][] = [];
-	const melody = new Map<number, number>();
+	const melody: Song["melody"] = new Map();
 	ORDER.forEach((key, i) => {
 		const offset = i * BAR_STEPS * 2;
 		// 各フレーズは 2 小節。所属するメロのコード 4 小節のうち、前半か後半かを使う
-		const section = sectionChords[key[0] === "A" ? "A" : "B"];
+		const part = key[0] === "A" ? "A" : "B";
+		const section = sectionChords[part];
 		const half = key.endsWith("1") ? 0 : BAR_STEPS * 2;
 		chords.push(...section.slice(half, half + BAR_STEPS * 2));
+		const ending = i % 4 === 3 ? src.endings?.[part] : undefined;
 		for (const [step, note] of parsePhrase(
-			src.phrases[key],
-			`${src.id} の ${key}`,
+			ending ?? src.phrases[key],
+			`${src.id} の ${key}${ending ? " 終わり" : ""}`,
 		)) {
 			melody.set(offset + step, note);
 		}
@@ -440,6 +466,91 @@ const SOURCES: SongSource[] = [
 			[10, 12, 2],
 			[12, 0, 2],
 			[14, 12, 2],
+		],
+	},
+	{
+		id: "comet",
+		name: "彗星ライダー",
+		mood: "うなるシンセとブレイクビーツ",
+		lead: "glide",
+		comp: "chop",
+		perc: "breaks",
+		bassKind: "synth",
+		swing: 0,
+		chords: { A: "Em9 Cmaj7 Am7 B7", B: "Cmaj9 D Bm7-Em7 Am7-B7" },
+		phrases: {
+			A1: "0:B4 2:E5 3:G5:2 6:F#5:3 10:E5 11:B4:2 14:G4 16:B4:3 19:E5 22:D5:3 26:B4 27:G4:2",
+			A2: "0:A4 2:E5 3:G5:2 6:E5:3 10:C5 11:A4:2 14:B4 16:D#5:3 19:F#5 22:A5:2 25:F#5 26:D#5:2 30:B4",
+			B1: "0:G5:3 3:E5:2 6:B5:4 10:A5 11:G5:2 14:E5 16:F#5:3 19:D5:2 22:A5:4 26:F#5 27:E5:2",
+			B2: "0:D5 2:F#5 3:A5:2 6:B5:2 8:G5:3 11:E5 14:B4 16:C5:3 19:E5 22:G5:2 24:F#5:3 27:D#5:2 30:E5",
+		},
+		endings: {
+			A: "0:A4 2:E5 3:G5:2 6:A5:3 10:G5 11:E5:2 16:D#5:3 19:B4 22:D#5 23:F#5 24:A5:3 30:F#5",
+			B: "0:D5 2:F#5 3:A5:2 6:B5:2 8:E6:3 11:D6 14:B5 16:A5:3 19:G5 22:E5:2 24:D#5:4 30:F#5 31:D#5",
+		},
+		// ベースとスネアが交互に前に出るように 2・4 拍目の頭を空ける
+		bassPattern: [
+			[0, 0, 3],
+			[3, 12, 1],
+			[6, 0, 2],
+			[8, 0, 2],
+			[11, 7, 1],
+			[14, 0, 1],
+			[15, 7, 1],
+		],
+	},
+	{
+		id: "soda",
+		name: "ラムネステップ",
+		mood: "はずむオルゴールと手拍子",
+		lead: "musicBox",
+		comp: "bounce",
+		perc: "swing",
+		bassKind: "round",
+		swing: 0.32,
+		chords: { A: "Fmaj7 D7 Gm7 C7", B: "Bbmaj7 Am7-D7 Gm7 C7" },
+		phrases: {
+			A1: "0:A5 2:A5 4:C6:3 8:G5 10:A5 12:F5:2 16:F#5 18:F#5 20:A5:3 24:D5 26:E5 28:F#5:2",
+			A2: "0:G5 2:Bb5 4:D6:3 8:Bb5 10:A5 12:G5:2 16:E5 18:G5 20:C6:2 22:Bb5 24:G5:3 30:C5",
+			B1: "0:D6:3 4:C6 6:Bb5 8:F5 10:Bb5 11:C6 14:D6 16:C6:3 20:A5 22:E5 24:F#5 26:A5 28:D5:2",
+			B2: "0:Bb5 2:Bb5 4:A5 6:G5 8:D5 10:G5 12:Bb5:2 16:C6:2 18:G5 20:E5 22:G5 24:C5:3 30:C6",
+		},
+		endings: {
+			A: "0:G5 2:Bb5 4:D6:3 8:Bb5 10:A5 12:G5:2 16:E5 18:G5 20:C6:2 22:F6 24:E6:3 30:C6",
+			B: "0:Bb5 2:Bb5 4:A5 6:G5 8:D5 10:F5 12:G5:2 16:E5 18:G5 20:Bb5 22:C6 24:E6:2 26:C6 28:G5 30:C5",
+		},
+		bassPattern: [
+			[0, 0, 5],
+			[6, 7, 2],
+			[8, 0, 4],
+			[12, 7, 2],
+			[14, 12, 2],
+		],
+	},
+	{
+		id: "tide",
+		name: "月夜の入り江",
+		mood: "波にゆれるビブラフォン",
+		lead: "vibes",
+		comp: "keys",
+		perc: "half",
+		bassKind: "round",
+		swing: 0.16,
+		chords: { A: "Fmaj9 Em7-Am7 Dm9 G7-Cmaj9", B: "Bbmaj9 Am7 Dm9 Gm7-C7" },
+		phrases: {
+			A1: "0:G5:5 6:E5:2 8:C5:4 14:A4 16:B4:4 22:D5 24:C5:5",
+			A2: "2:A4:2 4:C5:2 6:E5:6 16:D5:3 20:B4:2 22:A4 24:G4:5 30:C5",
+			B1: "0:A5:5 6:F5:2 8:D5:4 14:F5 16:G5:4 22:E5:2 24:C5:5",
+			B2: "2:D5:2 4:F5:2 6:A5:6 16:Bb5:3 20:A5:2 22:G5 24:E5:5 30:F5",
+		},
+		endings: {
+			A: "2:A4:2 4:C5:2 6:E5:6 16:D5:3 20:G5:2 22:F5 24:E5:4 30:C5",
+			B: "2:D5:2 4:F5:2 6:A5:6 16:Bb5:3 20:G5:2 22:D5 24:E5:4 30:C5",
+		},
+		bassPattern: [
+			[0, 0, 8],
+			[8, 0, 5],
+			[14, 7, 2],
 		],
 	},
 ];
