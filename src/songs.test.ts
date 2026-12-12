@@ -23,11 +23,25 @@ describe("曲データ", () => {
 	});
 
 	test("全曲が 16 小節の 1 曲として展開できる", () => {
-		expect(SONGS.length).toBe(12);
+		expect(SONGS.length).toBe(23);
 		for (const song of SONGS) {
 			expect(pickSong(song.id)).toBe(song);
 			expect(song.steps).toBe(BAR_STEPS * 16);
 			expect(song.chords.every((c) => c.length > 0)).toBe(true);
+		}
+	});
+
+	test("メロディとベースは次の音やループの頭に食い込まない", () => {
+		for (const song of SONGS) {
+			for (const part of [song.melody, song.bass]) {
+				let end = 0;
+				for (const [step, [, len]] of part) {
+					expect(step).toBeGreaterThanOrEqual(end);
+					expect(len).toBeGreaterThan(0);
+					end = step + len;
+				}
+				expect(end).toBeLessThanOrEqual(song.steps);
+			}
 		}
 	});
 

@@ -83,7 +83,10 @@ export class PlayScene extends Phaser.Scene {
 
 	init(data: { conductor: Conductor }): void {
 		this.conductor = data.conductor;
-		this.lastBeat = -1;
+		// 曲の途中から遊ぶとき、過ぎた拍に合わせてキャラを跳ねさせない
+		this.lastBeat = Math.floor(
+			this.conductor.songTime(performance.now()) / BEAT_SEC,
+		);
 		this.chantBar = -1;
 		this.responseBar = Number.NaN;
 		this.shownCombo = 0;

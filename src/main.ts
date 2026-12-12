@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { ZOOM } from "./hidpi";
 import { C, H, W } from "./palette";
 import { PlayScene } from "./scenes/PlayScene";
-import { TitleScene } from "./scenes/TitleScene";
+import { MUSIC_LABELS, TitleScene } from "./scenes/TitleScene";
 import { RANDOM_LABEL, SONGS } from "./songs";
 
 // manifest は中に書くアイコンの URL を固定にしたいので、バンドラを通さず public/ からそのまま配信する。
@@ -18,6 +18,7 @@ const preloadText = [
 	...SONGS.flatMap((s) => [s.name, s.mood]),
 	RANDOM_LABEL.name,
 	RANDOM_LABEL.mood,
+	...Object.values(MUSIC_LABELS),
 ].join("");
 await Promise.allSettled([
 	document.fonts.load('900 20px "Zen Maru Gothic"', preloadText),

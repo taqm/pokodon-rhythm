@@ -1,4 +1,4 @@
-import { Backing, Synth } from "./audio";
+import { Backing, FULL_COMBO, Synth } from "./audio";
 import { BPM, RhythmState } from "./rhythm";
 import { findSong, type Song } from "./songs";
 import { VOICE_MANIFEST, VOICE_URLS } from "./voice";
@@ -10,21 +10,43 @@ const OFFSET_KEY = "pokodon.offsetMs";
 export class Conductor {
 	readonly synth: Synth;
 	readonly rhythm = new RhythmState(BEAT_SEC);
-	readonly startTime: number;
 	readonly song: Song;
 	private readonly backing: Backing;
 	offsetMs = loadOffset();
 
 	/** ユーザ操作のイベントハンドラ内で呼ぶこと（音声の再開に必要） */
-	constructor(songId: string) {
-		this.synth = new Synth();
+	constructor(songId: string, mode: "play" | "listen" = "play") {
+		this.synth = Synth.live();
 		void this.synth.ctx.resume();
-		// 最初の応答は早くても 1 小節後なので、読み込みを待たずに始める
-		void this.synth.loadVoices(VOICE_URLS, VOICE_MANIFEST);
-		this.startTime = this.synth.ctx.currentTime + 0.4;
+		const startTime =
+			this.synth.ctx.currentTime + (mode === "play" ? 0.4 : 0.05);
 		this.song = findSong(songId);
-		this.backing = new Backing(this.synth, this.startTime, BEAT_SEC, this.song);
+		this.backing = new Backing(
+			this.synth,
+			startTime,
+			BEAT_SEC,
+			this.song,
+			mode,
+		);
+		if (mode === "listen") this.backing.combo = FULL_COMBO;
+		else this.play();
 		this.backing.start();
+	}
+
+	/** おんがく室からも曲と時計を引き継ぎ、次の拍からゲーム用の伴奏にする */
+	play(): void {
+		this.backing.mode = "play";
+		this.backing.combo = 0;
+		void this.synth.loadVoices(VOICE_URLS, VOICE_MANIFEST);
+	}
+
+	hold(): void {
+		this.backing.stop();
+		this.synth.cutBacking();
+	}
+
+	resumeAt(position: number): void {
+		this.backing.resumeAt(position);
 	}
 
 	get ctx(): AudioContext {
@@ -47,7 +69,7 @@ export class Conductor {
 			this.ctx.currentTime -
 			this.latency() -
 			(performance.now() - perfNow) / 1000;
-		return heard - this.startTime;
+		return heard - this.backing.startTime;
 	}
 
 	private latency(): number {
@@ -69,7 +91,7 @@ export class Conductor {
 
 	/** 曲の時刻 t（秒）を音声の予約時刻に変換する */
 	audioTimeAt(t: number): number {
-		return this.startTime + t;
+		return this.backing.startTime + t;
 	}
 
 	addOffset(ms: number): void {

@@ -5,11 +5,20 @@ import { applyHiDpi, ZOOM } from "../hidpi";
 import { Blob } from "../objects/Blob";
 import { C, FONT, H, hex, PAD_COLOR, PAD_ORDER, W } from "../palette";
 import { findSong, pickSong, RANDOM_LABEL, RANDOM_SONG, SONGS } from "../songs";
+import { TURN_SEC, Turntable, turnSeconds } from "../turntable";
 import { VOICE_CREDITS } from "../voice";
 
 const SONG_KEY = "pokodon.song";
 const SELECT_Y = 532;
 const CHOICES = [RANDOM_SONG, ...SONGS.map((s) => s.id)];
+export const MUSIC_LABELS = {
+	open: "♪  曲だけ聴く",
+	title: "おんがく室",
+	playing: "レコードを回してみよう",
+	play: "そのまま遊ぶ",
+	unit: "秒",
+	back: "タイトルへもどる",
+};
 
 export class TitleScene extends Phaser.Scene {
 	/** 選択肢（先頭がランダム、続いて各曲）の何番目を選んでいるか */
@@ -31,7 +40,7 @@ export class TitleScene extends Phaser.Scene {
 		this.add.ellipse(360, 440, 320, 140, C.hillFront);
 		this.add.rectangle(W / 2, 460, W, H - 460, C.bg).setOrigin(0.5, 0);
 
-		this.add
+		const title = this.add
 			.text(W / 2, 110, "ポコドン・リズム", {
 				fontFamily: FONT,
 				fontSize: "40px",
@@ -41,7 +50,7 @@ export class TitleScene extends Phaser.Scene {
 				strokeThickness: 8,
 			})
 			.setOrigin(0.5);
-		this.add
+		const hint = this.add
 			.text(W / 2, 172, "リズムよくボタンをおそう！", {
 				fontFamily: FONT,
 				fontSize: "16px",
@@ -54,7 +63,7 @@ export class TitleScene extends Phaser.Scene {
 			(pad, i) =>
 				new Blob(this, 120 + i * 90, 440, PAD_COLOR[pad].base, 70, 62),
 		);
-		this.time.addEvent({
+		const idle = this.time.addEvent({
 			delay: 500,
 			loop: true,
 			callback: () => {
@@ -62,7 +71,7 @@ export class TitleScene extends Phaser.Scene {
 			},
 		});
 
-		const btn = this.add.container(W / 2, 650);
+		const btn = this.add.container(W / 2, 632);
 		const bg = this.add.graphics();
 		bg.fillStyle(PAD_COLOR.don.base, 1);
 		bg.fillRoundedRect(-150, -30, 300, 60, 30);
@@ -75,7 +84,7 @@ export class TitleScene extends Phaser.Scene {
 			})
 			.setOrigin(0.5);
 		btn.add([bg, label]);
-		this.tweens.add({
+		const pulse = this.tweens.add({
 			targets: btn,
 			scale: 1.05,
 			duration: 500,
@@ -84,10 +93,93 @@ export class TitleScene extends Phaser.Scene {
 			ease: "Sine.InOut",
 		});
 
+		const musicBounds = new Phaser.Geom.Rectangle(60, 680, 300, 48);
+		const musicBg = this.add.graphics();
+		musicBg.fillStyle(C.card, 1);
+		musicBg.fillRoundedRect(60, 680, 300, 48, 24);
+		musicBg.lineStyle(2, PAD_COLOR.don.base, 1);
+		musicBg.strokeRoundedRect(60, 680, 300, 48, 24);
+		const musicLabel = this.add
+			.text(W / 2, musicBounds.centerY, MUSIC_LABELS.open, {
+				fontFamily: FONT,
+				fontSize: "16px",
+				fontStyle: "700",
+				color: hex(C.text),
+			})
+			.setOrigin(0.5);
+		const record = this.makeRecord();
+		const progress = this.add.graphics().setPosition(record.x, record.y);
 		this.choiceIndex = Math.max(CHOICES.indexOf(loadChoice()), 0);
 		const arrows = this.makeSongSelect();
 		const creditBounds = this.makeCreditLink();
 		const modal = this.makeCreditModal();
+
+		// 曲だけ聴いている間の選曲は、ゲーム用の選択や保存値に影響させない
+		let player: Turntable | null = null;
+		let drag: { id: number; angle: number | null } | null = null;
+		let lastBeat = -1;
+		const playSong = (id: string) => {
+			player?.stop();
+			player = new Turntable(id);
+			this.renderSong(id);
+			lastBeat = -1;
+			label.setText(MUSIC_LABELS.play);
+			hint.setText(MUSIC_LABELS.playing);
+		};
+		const toggleMusic = () => {
+			if (player) {
+				player.stop();
+				player = null;
+				this.renderSong();
+				title.setText("ポコドン・リズム").setY(110);
+				hint.setText("リズムよくボタンをおそう！").setY(172);
+				label.setText("タップしてはじめる");
+				musicLabel.setText(MUSIC_LABELS.open);
+				pulse.resume();
+			} else {
+				this.stopPreview();
+				playSong(pickSong(this.currentChoice()).id);
+				title.setText(MUSIC_LABELS.title).setY(76);
+				hint.setY(336);
+				musicLabel.setText(MUSIC_LABELS.back);
+				pulse.pause();
+				btn.setScale(1);
+			}
+			idle.paused = !!player;
+			record.setVisible(!!player);
+			progress.setVisible(!!player);
+		};
+		const changeSong = (delta: number) => {
+			if (!player) return this.changeSong(delta);
+			const index =
+				(SONGS.indexOf(player.conductor.song) + delta + SONGS.length) %
+				SONGS.length;
+			const song = SONGS[index];
+			if (song) playSong(song.id);
+		};
+		const updateRecord = () => {
+			if (!player) return;
+			const time = player.time;
+			if (drag) {
+				hint.setText(
+					`${time.toFixed(1)} / ${player.duration.toFixed(1)} ${MUSIC_LABELS.unit}`,
+				);
+			}
+			record.setRotation((time / TURN_SEC) * 2 * Math.PI);
+			const top = -Math.PI / 2;
+			const end =
+				top + ((time % player.duration) / player.duration) * 2 * Math.PI;
+			progress.clear();
+			progress.lineStyle(5, PAD_COLOR.don.base, 1);
+			progress.beginPath().arc(0, 0, 97, top, end).strokePath();
+			progress.fillStyle(PAD_COLOR.don.strong, 1);
+			progress.fillCircle(97 * Math.cos(end), 97 * Math.sin(end), drag ? 8 : 5);
+			const beat = time / BEAT_SEC;
+			if (Math.floor(beat) === lastBeat) return;
+			lastBeat = Math.floor(beat);
+			for (const b of crew) b.bounce(false);
+		};
+		this.events.on("update", updateRecord);
 
 		// 音声の再開はユーザ操作の DOM イベント内で行う必要があるため、
 		// Phaser の入力ではなく canvas のネイティブイベントで開始する
@@ -96,43 +188,131 @@ export class TitleScene extends Phaser.Scene {
 			detach();
 			lockPortrait();
 			this.stopPreview();
-			const conductor = new Conductor(pickSong(this.currentChoice()).id);
+			// おんがく室の時計ごと渡す。シーン終了時に受け渡した音まで止めない
+			const conductor =
+				player?.play() ?? new Conductor(pickSong(this.currentChoice()).id);
+			player = null;
 			this.scene.start("play", { conductor });
 		};
+		const onDown = (ev: PointerEvent) => {
+			if (!player || drag || modal.visible || !ev.isPrimary || ev.button !== 0)
+				return;
+			const x = this.scale.transformX(ev.pageX) / ZOOM - record.x;
+			const y = this.scale.transformY(ev.pageY) / ZOOM - record.y;
+			const radius = Math.hypot(x, y);
+			if (radius > 104) return;
+			canvas.setPointerCapture(ev.pointerId);
+			drag = { id: ev.pointerId, angle: radius < 16 ? null : Math.atan2(y, x) };
+			player.hold(ev.timeStamp);
+		};
+		const onMove = (ev: PointerEvent) => {
+			if (!player || drag?.id !== ev.pointerId) return;
+			const x = this.scale.transformX(ev.pageX) / ZOOM - record.x;
+			const y = this.scale.transformY(ev.pageY) / ZOOM - record.y;
+			// 中心を横切るときは角度が半回転飛ぶので、外に出てから測り直す
+			const angle = Math.hypot(x, y) < 16 ? null : Math.atan2(y, x);
+			if (angle !== null && drag.angle !== null) {
+				player.turn(turnSeconds(drag.angle, angle), ev.timeStamp);
+			}
+			drag.angle = angle;
+		};
+		const release = () => {
+			if (!drag) return;
+			drag = null;
+			player?.release();
+			hint.setText(MUSIC_LABELS.playing);
+		};
+		const cancel = (ev: PointerEvent) => {
+			if (drag?.id === ev.pointerId) release();
+		};
 		const onPointer = (ev: PointerEvent) => {
+			if (drag) {
+				if (drag.id === ev.pointerId) {
+					onMove(ev);
+					release();
+				}
+				return;
+			}
+			if (!ev.isPrimary || ev.button !== 0) return;
 			const x = this.scale.transformX(ev.pageX) / ZOOM;
 			const y = this.scale.transformY(ev.pageY) / ZOOM;
 			if (modal.visible) {
 				modal.setVisible(false);
 			} else if (creditBounds.contains(x, y)) {
 				modal.setVisible(true);
+			} else if (musicBounds.contains(x, y)) {
+				toggleMusic();
 			} else if (arrows.prev.contains(x, y)) {
-				this.changeSong(-1);
+				changeSong(-1);
 			} else if (arrows.next.contains(x, y)) {
-				this.changeSong(1);
+				changeSong(1);
+			} else if (player) {
+				if (Math.abs(x - btn.x) <= 150 && Math.abs(y - btn.y) <= 30) start();
 			} else {
 				start();
 			}
 		};
 		const onKey = (ev: KeyboardEvent) => {
+			if (drag) return;
 			if (modal.visible) {
 				if (ev.key === "Escape" || ev.key === "Enter") modal.setVisible(false);
 				return;
 			}
-			if (ev.key === "ArrowLeft") this.changeSong(-1);
-			else if (ev.key === "ArrowRight") this.changeSong(1);
-			else start();
+			if (ev.key === "ArrowLeft") changeSong(-1);
+			else if (ev.key === "ArrowRight") changeSong(1);
+			else if (
+				ev.key.toLowerCase() === "m" ||
+				(player && ev.key === "Escape")
+			) {
+				if (!ev.repeat) toggleMusic();
+			} else if (player) {
+				if (!ev.repeat && (ev.key === " " || ev.key === "Enter")) start();
+			} else start();
 		};
 		const detach = () => {
+			canvas.removeEventListener("pointerdown", onDown);
+			canvas.removeEventListener("pointermove", onMove);
+			canvas.removeEventListener("pointercancel", cancel);
+			canvas.removeEventListener("lostpointercapture", cancel);
 			canvas.removeEventListener("pointerup", onPointer);
+			window.removeEventListener("blur", release);
 			window.removeEventListener("keydown", onKey);
 		};
+		canvas.addEventListener("pointerdown", onDown);
+		canvas.addEventListener("pointermove", onMove);
+		canvas.addEventListener("pointercancel", cancel);
+		canvas.addEventListener("lostpointercapture", cancel);
 		canvas.addEventListener("pointerup", onPointer);
+		window.addEventListener("blur", release);
 		window.addEventListener("keydown", onKey);
 		this.events.once("shutdown", () => {
 			detach();
+			this.events.off("update", updateRecord);
+			player?.stop();
 			this.stopPreview();
 		});
+	}
+
+	private makeRecord(): Phaser.GameObjects.Graphics {
+		const disc = this.add
+			.graphics()
+			.setPosition(W / 2, 216)
+			.setVisible(false);
+		disc.fillStyle(C.card, 1).fillCircle(0, 0, 100);
+		disc.fillStyle(C.text, 1).fillCircle(0, 0, 94);
+		disc.lineStyle(2, C.textMid, 0.7);
+		for (const r of [48, 56, 64, 72, 80, 88]) disc.strokeCircle(0, 0, r);
+		disc.lineStyle(36, C.card, 0.16);
+		for (const a of [0, Math.PI]) {
+			disc
+				.beginPath()
+				.arc(0, 0, 68, a + 0.4, a + 0.85)
+				.strokePath();
+		}
+		disc.fillStyle(PAD_COLOR.don.base, 1).fillCircle(0, 0, 38);
+		disc.fillStyle(C.card, 1).fillCircle(0, 0, 7);
+		disc.fillStyle(C.card, 1).fillCircle(0, -24, 4);
+		return disc;
 	}
 
 	private currentChoice(): string {
@@ -193,8 +373,7 @@ export class TitleScene extends Phaser.Scene {
 		return { prev, next };
 	}
 
-	private renderSong(): void {
-		const choice = this.currentChoice();
+	private renderSong(choice = this.currentChoice()): void {
 		if (choice === RANDOM_SONG) {
 			this.songName.setText(RANDOM_LABEL.name);
 			this.songMood.setText(RANDOM_LABEL.mood);
@@ -224,7 +403,7 @@ export class TitleScene extends Phaser.Scene {
 
 	/** 選んだ曲を盛り上がった状態で流す。矢印のタップ（ユーザ操作）の中で呼ぶ */
 	private playPreview(): void {
-		if (!this.preview) this.preview = { synth: new Synth(), backing: null };
+		if (!this.preview) this.preview = { synth: Synth.live(), backing: null };
 		const { synth } = this.preview;
 		void synth.ctx.resume();
 		this.preview.backing?.stop();

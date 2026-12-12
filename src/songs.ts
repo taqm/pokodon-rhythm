@@ -13,7 +13,10 @@ export type LeadKind =
 	| "saw"
 	| "glide"
 	| "musicBox"
-	| "vibes";
+	| "vibes"
+	| "piano"
+	| "whistle"
+	| "nylon";
 /** 伴奏の刻み方。none は伸びる和音だけ */
 export type CompKind =
 	| "stab"
@@ -22,6 +25,11 @@ export type CompKind =
 	| "chop"
 	| "bounce"
 	| "keys"
+	| "piano"
+	| "rolling"
+	| "strum"
+	| "picking"
+	| "fingerstyle"
 	| "none";
 /** 打楽器のセット */
 export type PercKind =
@@ -35,8 +43,11 @@ export type PercKind =
 	| "rock"
 	| "breaks"
 	| "swing"
-	| "half";
-export type BassKind = "pluck" | "chip" | "round" | "synth";
+	| "half"
+	| "folk"
+	| "brush"
+	| "bossa";
+export type BassKind = "pluck" | "chip" | "round" | "synth" | "nylon" | "piano";
 
 export interface SongSource {
 	id: string;
@@ -551,6 +562,305 @@ const SOURCES: SongSource[] = [
 			[0, 0, 8],
 			[8, 0, 5],
 			[14, 7, 2],
+		],
+	},
+	{
+		id: "bossa",
+		name: "木もれびボッサ",
+		mood: "指弾きギターとシェイカー",
+		lead: "nylon",
+		comp: "fingerstyle",
+		perc: "bossa",
+		bassKind: "nylon",
+		swing: 0.06,
+		chords: { A: "Cmaj9 Am7 Dm9 G7", B: "Fmaj9 Fm7 Em7-A7 Dm9-G7" },
+		phrases: {
+			A1: "0:E5:3 4:G5 6:E5:4 10:D5 11:C5:3 16:B4:2 18:C5:3 22:E5:3 26:C5 28:A4:2",
+			A2: "0:F5:3 4:A5 6:F5:4 10:E5 11:D5:3 16:B4:2 18:D5 20:F5:2 22:E5:3 26:D5:3 30:G4",
+			B1: "0:A5:4 6:G5:2 8:E5:3 12:C5 14:F5:2 16:Ab5:4 22:G5:2 24:Eb5:4 30:C5",
+			B2: "0:G5:3 4:E5:2 6:D5 8:C#5:3 12:A4:2 16:D5:2 18:F5 20:A5:3 24:G5:2 26:F5 28:D5:2",
+		},
+		endings: {
+			A: "0:F5:3 4:A5 6:F5:4 10:E5 11:D5:3 16:B4:2 18:D5 20:F5:2 22:G5:5 30:E5",
+			B: "0:G5:3 4:E5:2 6:D5 8:C#5:3 12:A4:2 16:D5:2 18:F5 20:E5:2 22:D5:2 24:B4:3 28:G4 30:D5",
+		},
+		bassPattern: [
+			[0, 0, 6],
+			[6, 0, 1],
+			[8, 0, 5],
+			[14, 7, 1],
+		],
+	},
+	{
+		id: "acorn",
+		name: "どんぐりサルサ",
+		mood: "木琴とコンガの追いかけっこ",
+		lead: "marimba",
+		comp: "fingerstyle",
+		perc: "tropical",
+		bassKind: "nylon",
+		swing: 0,
+		chords: { A: "Ebmaj7 Cm7 Fm7 Bb7", B: "Abmaj7 G7 Cm7-F7 Fm7-Bb7" },
+		phrases: {
+			A1: "0:G5 3:Bb5 4:G5 7:F5 8:Eb5 11:G5 14:Bb5 17:C6 19:G5 20:Eb5 23:C5 24:Eb5 27:G5 30:Eb5",
+			A2: "0:Ab5 3:C6 4:Ab5 7:G5 8:F5 11:Ab5 14:C6 17:D6 19:Bb5 20:F5 23:D5 24:F5 27:Ab5 30:F5",
+			B1: "0:C6 2:Bb5 3:Ab5 6:C6 8:Eb6 11:C6 14:Ab5 16:B5 18:A5 19:G5 22:B5 24:D6 27:B5 30:G5",
+			B2: "0:Eb6 3:C6 4:G5 7:Eb5 8:A5 11:C6 14:Eb6 16:C6 19:Ab5 20:F5 23:C5 24:F5 27:Bb5 30:D6",
+		},
+		endings: {
+			A: "0:Ab5 3:C6 4:Ab5 7:G5 8:F5 11:Ab5 14:C6 17:D6 19:Bb5 20:F5 23:D5 24:F5 26:G5 27:Ab5 30:Bb5",
+			B: "0:Eb6 3:C6 4:G5 7:Eb5 8:A5 11:C6 14:Eb6 16:C6 19:Ab5 20:F5 23:D5 24:Bb4 27:D5 30:F5",
+		},
+		bassPattern: [
+			[0, 0, 3],
+			[5, 7, 1],
+			[6, 0, 2],
+			[8, 0, 3],
+			[11, 7, 2],
+			[14, 0, 2],
+		],
+	},
+	{
+		id: "mist",
+		name: "雨音の手紙",
+		mood: "雨だれみたいなピアノ",
+		lead: "piano",
+		comp: "picking",
+		perc: "brush",
+		bassKind: "nylon",
+		swing: 0,
+		chords: { A: "Bm9 Gmaj9 Dmaj7 Em7-F#7", B: "Gmaj9 A7 Dmaj9 Em7-F#7" },
+		phrases: {
+			A1: "0:B4:2 2:F#5 4:B5:5 10:A5:2 12:F#5:3 18:D5 20:F#5:6 28:E5:2 30:D5",
+			A2: "0:C#5:4 6:D5 8:F#5:5 14:E5 16:G5:3 20:F#5:2 22:E5 24:C#5:4 30:A#4",
+			B1: "0:B5:6 8:A5:2 10:B5 12:D6:3 16:C#6:6 24:A5:4 30:G5",
+			B2: "0:F#5:4 6:A5 8:E5:4 12:D5:3 16:G5:4 22:B5 24:A#5:6",
+		},
+		endings: {
+			A: "0:C#5:4 6:D5 8:F#5:5 14:E5 16:G5:3 20:B5:3 24:A#5:5 30:C#6",
+			B: "0:F#5:4 6:A5 8:E5:4 12:D5:3 16:G5:3 20:E5:2 22:D5 24:C#5:4 30:A#4",
+		},
+		bassPattern: [
+			[0, 0, 6],
+			[6, 7, 1],
+			[8, 0, 4],
+		],
+	},
+	{
+		id: "clover",
+		name: "四つ葉のリール",
+		mood: "笛と手拍子で踊るケルトの輪",
+		lead: "whistle",
+		comp: "strum",
+		perc: "folk",
+		bassKind: "nylon",
+		swing: 0,
+		chords: { A: "D G D-Bm Em-A7", B: "Bm G D-G Em7-A7" },
+		phrases: {
+			A1: "0:F#5:3 3:G5 4:A5:2 6:F#5:2 8:D5:3 11:E5 12:F#5:2 14:A5 16:B5:3 19:A5 20:G5:2 22:E5:2 24:D5:3 28:B4:2 30:D5:2",
+			A2: "0:F#5:3 3:G5 4:A5:2 6:F#5:2 8:B5:3 11:A5 12:F#5:3 16:G5:2 18:B5:2 20:G5 21:F#5 22:E5:2 24:C#5:3 27:D5 28:E5:3",
+			B1: "0:D6:3 3:E6 4:D6:2 6:B5:2 8:F#5:2 10:A5:2 12:B5:3 16:B5:2 18:D6:2 20:B5:2 22:A5:2 24:G5:4 30:E5",
+			B2: "0:F#5:3 3:G5 4:A5:2 6:D6:2 8:B5:3 11:A5 12:G5:3 16:E5:2 18:G5:2 20:B5:3 24:C#6:2 26:B5:2 28:A5:2 30:C#6:2",
+		},
+		endings: {
+			A: "0:F#5:3 3:G5 4:A5:2 6:F#5:2 8:B5:3 11:A5 12:F#5:3 16:G5:2 18:B5:2 20:G5 21:F#5 22:E5:2 24:A5:3 27:B5 28:C#6:3",
+			B: "0:F#5:3 3:G5 4:A5:2 6:D6:2 8:B5:3 11:A5 12:G5:3 16:E5:2 18:G5:2 20:B5:3 24:C#6:3 27:B5 28:A5:2 30:E5:2",
+		},
+		bassPattern: [
+			[0, 0, 3],
+			[4, 7, 2],
+			[7, 7, 1],
+			[8, 0, 3],
+			[12, 7, 2],
+		],
+	},
+	{
+		id: "cafe",
+		name: "琥珀のカップ",
+		mood: "ブラシに漂うビブラフォン",
+		lead: "vibes",
+		comp: "piano",
+		perc: "brush",
+		bassKind: "nylon",
+		swing: 0.42,
+		chords: { A: "Abmaj9 Dbmaj9 Cm7-F7 Bbm9-Eb7", B: "Fm9 Bb7 Bbm9 Eb7" },
+		phrases: {
+			A1: "2:C5 4:Eb5:3 8:G5:3 14:F5 16:Eb5:4 22:C5 24:Ab4:4",
+			A2: "2:Bb4 4:Eb5:3 8:A4:3 14:C5 16:Db5:4 22:F5 24:G5:3 28:Bb4:2",
+			B1: "0:C5:3 6:Ab5:4 12:G5:2 14:F5 16:D5:4 22:F5 24:Ab5:2 28:C6:3",
+			B2: "0:Bb5:4 6:F5:3 12:Db5:3 18:Bb4 20:Eb5:2 24:G5:4 30:Bb4",
+		},
+		endings: {
+			A: "2:Bb4 4:Eb5:3 8:A4:3 14:C5 16:Db5:2 19:F5 20:Ab5:2 24:G5:4 28:Db5:2",
+			B: "0:Bb5:4 6:F5:3 12:Db5:2 14:C5 16:Bb4:3 20:Db5:2 24:G4:4 30:Ab4",
+		},
+		bassPattern: [
+			[0, 0, 4],
+			[5, 7, 2],
+			[8, 0, 5],
+			[14, 7, 1],
+		],
+	},
+	{
+		id: "oliva",
+		name: "赤い靴のルンバ",
+		mood: "手拍子と駆けるスペインギター",
+		lead: "nylon",
+		comp: "strum",
+		perc: "folk",
+		bassKind: "nylon",
+		swing: 0,
+		chords: { A: "Dm C Bb A7", B: "Dm7 Gm7 Bb-Gm A7" },
+		phrases: {
+			A1: "0:D5:2 3:A4 4:D5 5:E5 6:F5:3 10:E5 11:D5:2 14:A4 16:C5:2 19:G4 20:C5 21:D5 22:E5:3 26:D5 27:C5:2 30:A4",
+			A2: "0:Bb4:2 3:F5 4:D5 5:E5 6:F5:3 10:D5 11:Bb4:2 14:G4 16:A4:2 19:Bb4 20:C#5:3 24:E5 25:D5 26:C#5:3 30:A4",
+			B1: "0:A5:4 6:F5 7:G5 8:A5:2 11:C6:2 14:A5 16:Bb5:4 22:G5 23:A5 24:Bb5:2 27:D6:2 30:Bb5",
+			B2: "0:F5:2 3:D5 4:F5 5:G5 6:A5 7:Bb5 8:G5:3 12:D5 14:Bb4 16:C#5:3 20:E5 22:G5:2 24:F5 25:E5 26:D5 27:C#5:2 30:E5",
+		},
+		endings: {
+			A: "0:Bb4:2 3:F5 4:D5 5:E5 6:F5:3 10:D5 11:Bb4:2 14:G4 16:A4:2 19:Bb4 20:C#5:3 24:E5:2 27:G5:2 30:E5",
+			B: "0:F5:2 3:D5 4:F5 5:G5 6:A5 7:Bb5 8:G5:3 12:Bb5 14:D6 16:C#6:3 20:A5 22:G5 23:F5 24:E5:3 28:Bb4 29:A4 30:C#5:2",
+		},
+		bassPattern: [
+			[0, 0, 3],
+			[3, 7, 2],
+			[6, 0, 2],
+			[8, 0, 3],
+			[12, 7, 2],
+			[15, 7, 1],
+		],
+	},
+	{
+		id: "moonpath",
+		name: "蛍の渡し舟",
+		mood: "夜の川にひびく五音の笛",
+		lead: "whistle",
+		comp: "picking",
+		perc: "matsuri",
+		bassKind: "nylon",
+		swing: 0,
+		chords: { A: "Dm Bbmaj7 Fmaj7 Am", B: "Bbmaj7 Dm F-Bb Am" },
+		phrases: {
+			A1: "0:A5:5 6:F5 7:E5 8:D5:6 16:F5:3 20:A5:2 22:Bb5:6",
+			A2: "2:A5:2 4:F5:4 10:E5:4 16:A4:5 22:D5:2 24:E5:6",
+			B1: "0:D6:6 8:Bb5 9:A5:5 16:F5:3 20:D5:2 22:F5 23:E5 24:D5:6",
+			B2: "0:A5:5 6:F5:2 8:Bb5:4 14:A5:2 16:E5:6 24:A5:5",
+		},
+		endings: {
+			A: "2:A5:2 4:F5:4 10:E5:4 16:A4:3 20:E5:3 24:A5:5 30:E5",
+			B: "0:A5:5 6:F5:2 8:Bb5:4 14:F5:2 16:E5:5 22:D5:2 24:A4:6",
+		},
+		bassPattern: [
+			[0, 0, 6],
+			[8, 0, 4],
+			[12, 7, 3],
+		],
+	},
+	{
+		id: "reef",
+		name: "サンゴのパレード",
+		mood: "島ではじけるスチールドラム",
+		lead: "steel",
+		comp: "strum",
+		perc: "tropical",
+		bassKind: "nylon",
+		swing: 0.08,
+		chords: { A: "Eb Gm7 Ab Bb7", B: "Cm7 Ab Eb-C7 Fm7-Bb7" },
+		phrases: {
+			A1: "0:G5 2:G5 5:Eb5 8:Bb4 11:Eb5 14:F5 16:G5 18:G5 21:F5 24:D5 27:Bb4 30:D5",
+			A2: "0:Eb5 2:Eb5 5:C5 8:Ab4 10:C5 11:Eb5 14:Ab5 16:F5 19:D5 22:Bb4 24:D5 27:F5 30:Bb5",
+			B1: "0:C6 3:G5 6:Bb5 8:C6 10:Bb5 11:G5 14:Eb5 16:C6 19:Ab5 22:G5 24:Eb5 27:C5 30:Ab4",
+			B2: "0:Bb4 2:Eb5 5:G5 8:E5 11:G5 14:Bb5 16:Ab5 18:Ab5 21:F5 24:D5 27:F5 30:Bb5",
+		},
+		endings: {
+			A: "0:Eb5 2:Eb5 5:C5 8:Ab4 10:C5 11:Eb5 14:Ab5 16:F5 19:D5 22:F5 24:Ab5 26:Bb5 27:D6 30:Bb5",
+			B: "0:Bb4 2:Eb5 5:G5 8:E5 11:G5 14:C6 16:Ab5 18:Ab5 21:F5 24:Bb5 26:Ab5 27:F5 30:D5",
+		},
+		bassPattern: [
+			[0, 0, 4],
+			[5, 7, 2],
+			[8, 0, 3],
+			[11, 12, 2],
+			[14, 7, 1],
+		],
+	},
+	{
+		id: "porch",
+		name: "縁側の星あかり",
+		mood: "そっと爪弾く夜のギター",
+		lead: "nylon",
+		comp: "picking",
+		perc: "brush",
+		bassKind: "nylon",
+		swing: 0.1,
+		chords: { A: "Dmaj9 F#m7 Gmaj7 Em7-A7", B: "Bm7 F#m7 Gmaj9 D-A7" },
+		phrases: {
+			A1: "2:A4 4:F#5:5 10:E5:2 14:C#5 16:A4:6 24:C#5:3 28:E5:3",
+			A2: "2:B4 4:G5:5 10:F#5:2 14:D5 16:B4:5 22:A4 24:C#5:4",
+			B1: "0:D5:3 4:F#5 6:A5:5 12:F#5:2 16:E5:5 22:C#5:2 26:A4:4",
+			B2: "0:B4:3 4:D5 6:F#5:5 12:A5:2 16:F#5:4 22:D5 24:E5:5",
+		},
+		endings: {
+			A: "2:B4 4:G5:5 10:F#5:2 14:D5 16:B4:5 22:D5 24:G5:3 28:E5:2 30:C#5",
+			B: "0:B4:3 4:D5 6:F#5:5 12:A5:2 16:F#5:4 22:E5 24:C#5:3 28:A4:3",
+		},
+		bassPattern: [
+			[0, 0, 6],
+			[8, 0, 4],
+			[12, 7, 3],
+		],
+	},
+	{
+		id: "rag",
+		name: "猫のしっぽラグ",
+		mood: "ころころ跳ねるピアノ",
+		lead: "piano",
+		comp: "piano",
+		perc: "swing",
+		bassKind: "piano",
+		swing: 0.26,
+		chords: { A: "Bb G7 C7 F7", B: "Eb Ebm Bb-G7 C7-F7" },
+		phrases: {
+			A1: "0:D5 2:F5 5:F#5 6:G5 8:F5:2 11:D5 12:Bb4:2 15:B4 16:D5 18:F5 21:F#5 22:G5 24:B5:2 27:G5 28:F5:2",
+			A2: "0:E5:2 3:G5 4:Bb5 6:A5 8:G5:3 12:E5 14:C5 16:A4 18:C5 20:F5 23:Eb5 24:C5:2 27:A4 28:F5:2",
+			B1: "0:Eb6:2 3:Bb5 4:G5 6:Bb5:3 10:C6 12:Bb5:2 16:Eb6:2 19:Bb5 20:Gb5 22:Bb5:3 26:A5 28:Bb5:2",
+			B2: "0:D6:2 3:Bb5 4:F5 6:D5 8:G5 10:B5 12:D6:2 16:C6 18:Bb5 20:G5 22:E5 24:F5:2 27:A5 28:C6 30:D6",
+		},
+		endings: {
+			A: "0:E5:2 3:G5 4:Bb5 6:A5 8:G5:3 12:E5 14:C5 16:A4 18:C5 20:F5 22:A5 24:C6:2 27:B5 28:C6 30:D6",
+			B: "0:D6:2 3:Bb5 4:F5 6:D5 8:G5 10:B5 12:D6:2 16:C6 18:Bb5 20:G5 22:E5 24:F5 26:Eb5 28:C5 30:C#5",
+		},
+		bassPattern: [
+			[0, 0, 2],
+			[4, 7, 1],
+			[8, 0, 2],
+			[12, 7, 1],
+		],
+	},
+	{
+		id: "carousel",
+		name: "おやすみ木馬",
+		mood: "オルゴールと寄り添うピアノ",
+		lead: "musicBox",
+		comp: "rolling",
+		perc: "brush",
+		bassKind: "piano",
+		swing: 0,
+		chords: { A: "Amaj7 C#m7 Dmaj7 Bm7-E7", B: "F#m7 C#m7 Dmaj7-Dm7 A-E7" },
+		phrases: {
+			A1: "0:C#5:2 3:E5:2 6:B5:2 8:A5:4 14:E5 16:G#5:3 19:E5:2 22:B4:2 24:C#5:5",
+			A2: "0:D5:2 3:F#5:2 6:C#6:2 8:A5:4 14:F#5 16:B5:3 19:A5:2 22:F#5:2 24:G#5:4 30:B4",
+			B1: "0:A5:3 3:C#6:2 6:E6:2 8:C#6:5 14:B5 16:G#5:3 19:B5:2 22:C#6:2 24:E5:5",
+			B2: "0:F#5:2 3:A5:2 6:C#6:2 8:C6:3 11:A5:2 14:F5 16:E5:4 20:C#5:2 22:B4 24:B5:4 30:G#5",
+		},
+		endings: {
+			A: "0:D5:2 3:F#5:2 6:C#6:2 8:A5:4 14:F#5 16:B5:3 19:A5:2 22:F#5:2 24:E5:4 28:F#5 30:G#5",
+			B: "0:F#5:2 3:A5:2 6:C#6:2 8:C6:3 11:A5:2 14:F5 16:E5:4 20:C#5:2 22:A4 24:B4:5 30:E5",
+		},
+		bassPattern: [
+			[0, 0, 5],
+			[6, 7, 2],
+			[8, 0, 6],
 		],
 	},
 ];

@@ -1,4 +1,6 @@
 // 楽器・伴奏は Web Audio で合成する。掛け声だけは VOICEVOX で生成した音声を再生する。
+import { pluckString } from "./nylon";
+import { strikePiano } from "./piano";
 import { BPM, FEVER_COMBO, type PadId } from "./rhythm";
 import type { Song } from "./songs";
 import {
@@ -9,15 +11,20 @@ import {
 } from "./voiceLines";
 import { loadVolume, type VolumeKind, volumeToGain } from "./volume";
 
-export class Synth {
-	readonly ctx: AudioContext;
-	/** BGM（伴奏・楽器・クリック）の出口。楽器の音は特に指定がなければここへ出す */
-	private readonly out: GainNode;
+export class Synth<T extends BaseAudioContext = AudioContext> {
+	/** BGM の音量。曲の途中で再生位置を動かしても維持する */
+	private readonly bgm: GainNode;
+	/** 予約済みの楽器と残響の出口 */
+	private out: GainNode;
 	/** メロディ用のステレオディレイ。クリックや掛け声は通さない */
-	private readonly echo: BiquadFilterNode;
+	private echo?: BiquadFilterNode;
 	/** キャラの声の出口 */
 	private readonly voiceOut: GainNode;
 	private readonly noise: AudioBuffer;
+	private readonly strings = new Map<number, AudioBuffer>();
+	private readonly pianoNotes = new Map<number, AudioBuffer>();
+	private room?: ConvolverNode;
+	private pipe?: PeriodicWave;
 	/** 子分の合唱をまとめるバス。人数ぶん重ねても割れないよう専用のコンプレッサーを通す */
 	private readonly crewBus: GainNode;
 	/** 録音済みの掛け声。読み込めなかったものはフォルマント合成で代用する */
@@ -26,8 +33,11 @@ export class Synth {
 		{ buf: AudioBuffer; lead: number }
 	>();
 
-	constructor() {
-		this.ctx = new AudioContext({ latencyHint: "interactive" });
+	static live(): Synth {
+		return new Synth(new AudioContext({ latencyHint: "interactive" }));
+	}
+
+	constructor(readonly ctx: T) {
 		// 最終段のリミッター。声・キメ・伴奏が同時に鳴っても 1.0 を超えて割れないようにする
 		const limiter = this.ctx.createDynamicsCompressor();
 		limiter.threshold.value = -4;
@@ -44,9 +54,76 @@ export class Synth {
 		mix.gain.value = 0.6;
 		mix.connect(comp);
 		// BGM と声は音量を別々に変えられるよう、混ぜる前に分けておく
+		this.bgm = this.ctx.createGain();
+		this.bgm.gain.value = volumeToGain(loadVolume("bgm"));
+		this.bgm.connect(mix);
 		this.out = this.ctx.createGain();
-		this.out.gain.value = volumeToGain(loadVolume("bgm"));
-		this.out.connect(mix);
+		this.out.connect(this.bgm);
+		this.voiceOut = this.ctx.createGain();
+		this.voiceOut.gain.value = volumeToGain(loadVolume("voice"));
+		this.voiceOut.connect(mix);
+
+		const crewComp = this.ctx.createDynamicsCompressor();
+		crewComp.threshold.value = -18;
+		crewComp.knee.value = 6;
+		crewComp.ratio.value = 6;
+		crewComp.attack.value = 0.003;
+		crewComp.release.value = 0.15;
+		crewComp.connect(this.voiceOut);
+		this.crewBus = this.ctx.createGain();
+		this.crewBus.connect(crewComp);
+
+		if (ctx instanceof AudioContext) this.followPageVisibility(ctx);
+
+		const len = this.ctx.sampleRate;
+		this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+		const data = this.noise.getChannelData(0);
+		for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+	}
+
+	/**
+	 * 画面から見えなくなったら音を止め、戻ったら再開する。
+	 * 止めないと PWA ではバックグラウンドでも鳴り続けることがある。
+	 * 曲の時刻は currentTime 基準なので、suspend 中は曲も判定もそのまま止まる。
+	 * iOS は操作なしの resume を拒むことがあるので、次のタップでも再開を試みる。
+	 */
+	private followPageVisibility(ctx: AudioContext): void {
+		const sync = () => {
+			if (ctx.state === "closed") return;
+			if (document.hidden) void ctx.suspend();
+			else if (ctx.state !== "running") void ctx.resume();
+		};
+		const suspend = () => {
+			if (ctx.state !== "closed") void ctx.suspend();
+		};
+		document.addEventListener("visibilitychange", sync);
+		window.addEventListener("pagehide", suspend);
+		window.addEventListener("pointerdown", sync);
+		ctx.addEventListener("statechange", () => {
+			if (ctx.state !== "closed") return;
+			document.removeEventListener("visibilitychange", sync);
+			window.removeEventListener("pagehide", suspend);
+			window.removeEventListener("pointerdown", sync);
+		});
+	}
+
+	/** 音量スライダーの値（0〜1）を反映する。ブツッと鳴らないよう短く滑らかに変える */
+	setVolume(kind: VolumeKind, v: number): void {
+		const node = kind === "bgm" ? this.bgm : this.voiceOut;
+		node.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.02);
+	}
+
+	/** 針を上げた位置の音は消し、針を下ろした先で古い予約や残響を鳴らさない */
+	cutBacking(): void {
+		this.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.005);
+		this.out = this.ctx.createGain();
+		this.out.connect(this.bgm);
+		this.echo = undefined;
+		this.room = undefined;
+	}
+
+	private melodyEcho(): BiquadFilterNode {
+		if (this.echo) return this.echo;
 		this.echo = this.ctx.createBiquadFilter();
 		this.echo.type = "lowpass";
 		this.echo.frequency.value = 2400;
@@ -63,58 +140,7 @@ export class Synth {
 			panner.pan.value = pan;
 			this.echo.connect(delay).connect(gain).connect(panner).connect(this.out);
 		}
-		this.voiceOut = this.ctx.createGain();
-		this.voiceOut.gain.value = volumeToGain(loadVolume("voice"));
-		this.voiceOut.connect(mix);
-
-		const crewComp = this.ctx.createDynamicsCompressor();
-		crewComp.threshold.value = -18;
-		crewComp.knee.value = 6;
-		crewComp.ratio.value = 6;
-		crewComp.attack.value = 0.003;
-		crewComp.release.value = 0.15;
-		crewComp.connect(this.voiceOut);
-		this.crewBus = this.ctx.createGain();
-		this.crewBus.connect(crewComp);
-
-		this.followPageVisibility();
-
-		const len = this.ctx.sampleRate;
-		this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-		const data = this.noise.getChannelData(0);
-		for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-	}
-
-	/**
-	 * 画面から見えなくなったら音を止め、戻ったら再開する。
-	 * 止めないと PWA ではバックグラウンドでも鳴り続けることがある。
-	 * 曲の時刻は currentTime 基準なので、suspend 中は曲も判定もそのまま止まる。
-	 * iOS は操作なしの resume を拒むことがあるので、次のタップでも再開を試みる。
-	 */
-	private followPageVisibility(): void {
-		const sync = () => {
-			if (this.ctx.state === "closed") return;
-			if (document.hidden) void this.ctx.suspend();
-			else if (this.ctx.state !== "running") void this.ctx.resume();
-		};
-		const suspend = () => {
-			if (this.ctx.state !== "closed") void this.ctx.suspend();
-		};
-		document.addEventListener("visibilitychange", sync);
-		window.addEventListener("pagehide", suspend);
-		window.addEventListener("pointerdown", sync);
-		this.ctx.addEventListener("statechange", () => {
-			if (this.ctx.state !== "closed") return;
-			document.removeEventListener("visibilitychange", sync);
-			window.removeEventListener("pagehide", suspend);
-			window.removeEventListener("pointerdown", sync);
-		});
-	}
-
-	/** 音量スライダーの値（0〜1）を反映する。ブツッと鳴らないよう短く滑らかに変える */
-	setVolume(kind: VolumeKind, v: number): void {
-		const node = kind === "bgm" ? this.out : this.voiceOut;
-		node.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.02);
+		return this.echo;
 	}
 
 	private env(t: number, peak: number, decay: number): GainNode {
@@ -193,6 +219,113 @@ export class Synth {
 	marimba(t: number, freq: number, vol = 0.2): void {
 		this.osc("sine", t, 0.35, this.env(t, vol, 0.35), freq);
 		this.osc("sine", t, 0.08, this.env(t, vol * 0.35, 0.08), freq * 4);
+	}
+
+	/** 小さな部屋の残響。左右で違う反射音を作り、弦や笛の音に薄く足す */
+	private acousticRoom(): ConvolverNode {
+		if (this.room) return this.room;
+		const rate = this.ctx.sampleRate;
+		const impulse = this.ctx.createBuffer(2, Math.floor(rate * 0.48), rate);
+		for (let ch = 0; ch < 2; ch++) {
+			const data = impulse.getChannelData(ch);
+			let noise = 0;
+			for (let i = Math.floor(rate * 0.012); i < data.length; i++) {
+				noise = noise * 0.7 + (Math.random() - 0.5) * 0.3;
+				data[i] = noise * (1 - i / data.length) ** 5;
+			}
+		}
+		this.room = this.ctx.createConvolver();
+		this.room.buffer = impulse;
+		const wet = this.ctx.createGain();
+		wet.gain.value = 0.38;
+		this.room.connect(wet).connect(this.out);
+		return this.room;
+	}
+
+	/** 弦の振動は楽器と音高ごとに 1 秒ぶんだけ計算して使い回す */
+	private stringSource(
+		kind: "nylon" | "piano",
+		freq: number,
+	): AudioBufferSourceNode {
+		const cache = kind === "nylon" ? this.strings : this.pianoNotes;
+		let buffer = cache.get(freq);
+		if (!buffer) {
+			const rate = this.ctx.sampleRate;
+			buffer = this.ctx.createBuffer(1, rate, rate);
+			const synthesize = kind === "nylon" ? pluckString : strikePiano;
+			synthesize(buffer.getChannelData(0), rate, freq);
+			cache.set(freq, buffer);
+		}
+		const src = this.ctx.createBufferSource();
+		src.buffer = buffer;
+		return src;
+	}
+
+	/** 指を離す瞬間の張りと押弦の強さを一音ずつ変える */
+	nylon(t: number, freq: number, dur: number, vol: number, pan: number): void {
+		const src = this.stringSource("nylon", freq);
+		const cents = Math.random() * 4 - 2;
+		src.detune.setValueAtTime(cents + 7, t);
+		src.detune.linearRampToValueAtTime(cents, t + 0.055);
+		const g = this.ctx.createGain();
+		g.gain.setValueAtTime(0, t);
+		g.gain.linearRampToValueAtTime(
+			vol * (0.94 + Math.random() * 0.12),
+			t + 0.003,
+		);
+		g.gain.setTargetAtTime(0, t + dur, 0.025);
+		const panner = this.ctx.createStereoPanner();
+		panner.pan.value = pan;
+		src.connect(g).connect(panner).connect(this.out);
+		g.connect(this.acousticRoom());
+		this.noiseHit(t, 0.04, vol * 0.24, "bandpass", 2600);
+		src.start(t);
+		src.stop(t + dur + 0.18);
+	}
+
+	/** アコースティックピアノ。鍵盤を離すとダンパーが弦を止める */
+	piano(t: number, freq: number, dur: number, vol: number): void {
+		const src = this.stringSource("piano", freq);
+		const g = this.ctx.createGain();
+		g.gain.setValueAtTime(0, t);
+		g.gain.linearRampToValueAtTime(vol, t + 0.004);
+		g.gain.setTargetAtTime(0, t + dur, 0.032);
+		const panner = this.ctx.createStereoPanner();
+		panner.pan.value = Math.log2(freq / 330) * 0.22;
+		src.connect(g).connect(panner).connect(this.out);
+		g.connect(this.acousticRoom());
+		this.noiseHit(t, 0.045, vol * 0.28, "bandpass", 1250);
+		src.start(t);
+		src.stop(t + dur + 0.24);
+	}
+
+	/** 縦笛。吹き始めの息と、長い音の後半だけにかかるビブラート */
+	whistle(t: number, freq: number, dur: number, vol: number): void {
+		this.pipe ??= this.ctx.createPeriodicWave(
+			new Float32Array(6),
+			new Float32Array([0, 1, 0.16, 0.24, 0.035, 0.06]),
+		);
+		const flute = this.ctx.createOscillator();
+		flute.setPeriodicWave(this.pipe);
+		flute.frequency.setValueAtTime(freq * 0.98, t);
+		flute.frequency.linearRampToValueAtTime(freq, t + 0.035);
+		if (dur > 0.25) {
+			const vibrato = this.ctx.createGain();
+			vibrato.gain.setValueAtTime(0, t + 0.1);
+			vibrato.gain.linearRampToValueAtTime(13, t + dur * 0.8);
+			vibrato.connect(flute.detune);
+			this.osc("sine", t, dur, vibrato, 5.2);
+		}
+		const g = this.ctx.createGain();
+		g.gain.setValueAtTime(0, t);
+		g.gain.linearRampToValueAtTime(vol, t + 0.026);
+		g.gain.linearRampToValueAtTime(vol * 0.78, t + dur * 0.8);
+		g.gain.linearRampToValueAtTime(0, t + dur);
+		flute.connect(g).connect(this.out);
+		g.connect(this.acousticRoom());
+		this.noiseHit(t, 0.13, vol * 0.55, "bandpass", freq * 3, 0.7);
+		flute.start(t);
+		flute.stop(t + dur);
 	}
 
 	/** 歯切れのいいベース。フィルタを閉じながら鳴らして「ボッ」と弾ませる */
@@ -367,7 +500,7 @@ export class Synth {
 	/** 上下から音程が寄ってくるシンセ。長い音ほどゆっくりうねる */
 	glide(t: number, freq: number, dur: number, vol: number): void {
 		const g = this.sustain(t, vol, dur * 0.8, 0.65, dur * 0.2);
-		g.connect(this.echo);
+		g.connect(this.melodyEcho());
 		const f = this.ctx.createBiquadFilter();
 		f.type = "lowpass";
 		f.frequency.setValueAtTime(freq * 3.5, t);
@@ -380,7 +513,7 @@ export class Synth {
 	/** オルゴールの金属片。短い非整数倍音と少しずれたオクターブを重ねる */
 	musicBox(t: number, freq: number, dur: number, vol: number): void {
 		const g = this.sustain(t, vol, dur, 0.22, 0.35);
-		g.connect(this.echo);
+		g.connect(this.melodyEcho());
 		this.osc("sine", t, dur + 0.35, g, freq);
 		this.osc("sine", t, 0.32, this.env(t, vol * 0.45, 0.32), freq * 2.008);
 		this.osc("sine", t, 0.09, this.env(t, vol * 0.24, 0.09), freq * 5.4);
@@ -389,7 +522,7 @@ export class Synth {
 	/** ビブラフォン。打音が消えた後、余韻の音量がゆっくり揺れる */
 	vibes(t: number, freq: number, dur: number, vol: number): void {
 		const g = this.sustain(t, vol, dur, 0.32, 0.75);
-		g.connect(this.echo);
+		g.connect(this.melodyEcho());
 		const tremolo = this.ctx.createGain();
 		const depth = this.ctx.createGain();
 		depth.gain.value = 0.18;
@@ -431,6 +564,24 @@ export class Synth {
 
 	shaker(t: number, vol = 0.45, long = false): void {
 		this.noiseHit(t, long ? 0.35 : 0.09, vol, "bandpass", 6000, 1.5);
+	}
+
+	/** ギターの胴を指先で軽く叩く音 */
+	knock(t: number, vol: number): void {
+		this.noiseHit(t, 0.14, vol, "bandpass", 440, 4);
+		this.noiseHit(t, 0.045, vol * 0.7, "bandpass", 1800);
+	}
+
+	/** ブラシがスネアの皮をなでる間に、こすれる音の明るさを変える */
+	brush(t: number, vol: number): void {
+		const src = this.ctx.createBufferSource();
+		src.buffer = this.noise;
+		const f = this.ctx.createBiquadFilter();
+		f.type = "bandpass";
+		f.frequency.setValueAtTime(3600, t);
+		f.frequency.exponentialRampToValueAtTime(1100, t + 0.26);
+		src.connect(f).connect(this.sustain(t, vol, 0.18, 0.3, 0.2));
+		src.start(t, Math.random() * 0.5, 0.38);
 	}
 
 	block(t: number, freq: number, vol = 0.7): void {
@@ -707,11 +858,39 @@ export class Backing {
 	combo = 0;
 
 	constructor(
-		private readonly synth: Synth,
-		private readonly startTime: number,
+		private readonly synth: Synth<BaseAudioContext>,
+		public startTime: number,
 		private readonly beatSec: number,
 		private readonly song: Song,
+		public mode: "play" | "listen" = "play",
 	) {}
+
+	/** 盤の溝を読み出せるよう、おんがく室と同じ伴奏をステレオで 1 周ぶん作る */
+	static async renderRecord(song: Song, beatSec: number): Promise<AudioBuffer> {
+		const rate = 32000;
+		const step = beatSec / 4;
+		const ctx = new OfflineAudioContext(
+			2,
+			Math.round(song.steps * step * rate),
+			rate,
+		);
+		const backing = new Backing(new Synth(ctx), 0, beatSec, song, "listen");
+		backing.combo = FULL_COMBO;
+		// 先の音まで一度に予約すると未発音のノードも処理されるので、2 小節ずつ合成する
+		const addBars = (start: number) => {
+			for (let i = start; i < start + 32; i++) backing.playStep(i, i * step);
+		};
+		addBars(0);
+		let pause = ctx.suspend(31 * step);
+		const result = ctx.startRendering();
+		for (let i = 32; i < song.steps; i += 32) {
+			await pause;
+			addBars(i);
+			if (i + 32 < song.steps) pause = ctx.suspend((i + 31) * step);
+			await ctx.resume();
+		}
+		return result;
+	}
 
 	start(): void {
 		this.timer = window.setInterval(() => this.schedule(), 25);
@@ -720,6 +899,13 @@ export class Backing {
 
 	stop(): void {
 		clearInterval(this.timer);
+	}
+
+	/** 離した位置より前の音をまとめて鳴らさないよう、次の 16 分音符から予約する */
+	resumeAt(position: number): void {
+		this.startTime = this.synth.ctx.currentTime - position;
+		this.nextStep = Math.ceil(position / (this.beatSec / 4));
+		this.start();
 	}
 
 	private schedule(): void {
@@ -744,11 +930,19 @@ export class Backing {
 		const chordNotes = song.chords[loopStep] ?? [];
 		const wide =
 			song.comp === "chop" || song.comp === "bounce" || song.comp === "keys";
-		const chord = wide ? voiceChord(chordNotes) : chordNotes.map(hz);
+		const acoustic =
+			song.comp === "strum" ||
+			song.comp === "picking" ||
+			song.comp === "piano" ||
+			song.comp === "rolling";
+		const chord =
+			wide || (acoustic && chordNotes.length >= 4)
+				? voiceChord(chordNotes)
+				: chordNotes.map(hz);
 
 		// 拍の目印は高域のクリック。低域はドン（タム・キック）が使うので伴奏では鳴らさない。
 		// 判定の基準なのでスウィングさせない
-		if (sixteenth === 0) {
+		if (this.mode === "play" && sixteenth === 0) {
 			s.click(stepTime, beat === 0 ? 0.5 : 0.3);
 			if (loopStep === 0) s.bell(stepTime, 1046.5, 0.08, 0.3);
 		}
@@ -763,7 +957,7 @@ export class Backing {
 
 		// 和音・伴奏の刻み・メロディはコンボに関係なく常に鳴らし、ミスしても曲として聴けるようにする
 		const prev = song.chords[(loopStep + song.steps - 1) % song.steps];
-		if (prev !== chordNotes) {
+		if (prev !== chordNotes && song.comp !== "fingerstyle" && !acoustic) {
 			s.pad(
 				t,
 				chord,
@@ -777,14 +971,17 @@ export class Backing {
 		const melody = song.melody.get(loopStep);
 		if (!melody) return;
 		const [note, len] = melody;
-		// 4 拍目はキメの掛け声が乗るので控えめにする
-		this.playLead(t, hz(note), beat === 3 ? 0.6 : 1, sec * len);
+		// ゲーム中だけ 4 拍目のキメの掛け声に場所を空ける
+		const level = this.mode === "play" && beat === 3 ? 0.6 : 1;
+		this.playLead(t, hz(note), level, sec * len);
 
 		if (fever) {
 			// コードの構成音から、メロディのすぐ下の音を選んでハモらせる
 			const harmony = harmonyBelow(note, chordNotes);
 			if (harmony) this.playLead(t, hz(harmony), 0.45, sec * len);
-			s.bell(t, hz(note) * 2, 0.035, 0.2);
+			if (song.bassKind === "nylon") s.nylon(t, hz(note) * 2, 0.12, 0.025, 0.3);
+			else if (song.bassKind === "piano") s.piano(t, hz(note) * 2, 0.12, 0.025);
+			else s.bell(t, hz(note) * 2, 0.035, 0.2);
 		}
 	}
 
@@ -815,6 +1012,13 @@ export class Backing {
 				break;
 			case "synth":
 				s.synthBass(t, freq, dur);
+				break;
+			case "nylon":
+				// 刻みの細かいパッセージは親指のタッチを軽くする
+				s.nylon(t, freq, dur * 0.9, Math.min(0.18, 0.055 + dur * 0.26), 0);
+				break;
+			case "piano":
+				s.piano(t, freq, dur * 0.9, dur < 0.3 ? 0.19 : 0.15);
 				break;
 		}
 	}
@@ -861,6 +1065,66 @@ export class Backing {
 					}
 				}
 				break;
+			case "strum": {
+				// ダウンは低い弦から鳴らし、裏拍のアップは高い弦だけを返す
+				if (![0, 4, 6, 10, 12, 14].includes(n % 16)) break;
+				const up = sixteenth === 2;
+				const strings = up ? chord.slice(-2).reverse() : chord;
+				for (const [i, freq] of strings.entries()) {
+					s.nylon(
+						t + i * 0.009,
+						freq,
+						sec * (up ? 1 : 1.8),
+						up ? 0.038 : 0.052,
+						-0.35,
+					);
+				}
+				break;
+			}
+			case "picking":
+			case "rolling": {
+				// 2 小節目は高音から折り返す。前の音の余韻に次の音を重ねる
+				if (n % 2 !== 0) break;
+				const order = [0, 1, 2, 1, 0, 2, 1, 2, 2, 1, 0, 1, 0, 1, 2, 1];
+				const index = order[(n % 32) / 2] ?? 0;
+				const freq = index === 2 ? chord.at(-1) : chord[index];
+				if (!freq) break;
+				const vol = sixteenth === 0 ? 0.09 : 0.065;
+				if (this.song.comp === "picking")
+					s.nylon(t, freq, sec * 3.4, vol, -0.3);
+				else s.piano(t, freq, sec * 4, vol);
+				break;
+			}
+			case "piano":
+				// ピアノの左手がベースを弾く曲は、低音と和音で交互に 8 分を刻む
+				if (
+					sixteenth === 2 &&
+					(this.song.bassKind === "piano" || n % 8 === 2 || n % 32 === 30)
+				) {
+					for (const [i, freq] of chord.entries()) {
+						s.piano(t + i * 0.006, freq, sec * 1.6, 0.075);
+					}
+				}
+				break;
+			case "fingerstyle": {
+				// 親指の低音に対して、残りの 3 本の指で和音をずらして弾く
+				if (![0, 6, 12, 16, 20, 26].includes(n % 32)) break;
+				const octave = (chord[0] ?? 0) >= hz(60) ? 0.5 : 1;
+				const strings = chord.length === 5 ? [1, 3, 4] : [1, 2, 3];
+				const accent = n % 8 === 0;
+				for (const [i, index] of strings.entries()) {
+					const freq = chord[index];
+					if (freq)
+						s.nylon(
+							t + i * (accent ? 0.012 : 0.007),
+							freq * octave,
+							sec * (accent ? 3.5 : 2),
+							accent ? 0.073 : 0.06,
+							-0.38,
+						);
+				}
+				break;
+			}
 			case "none":
 				break;
 		}
@@ -898,6 +1162,15 @@ export class Backing {
 				break;
 			case "vibes":
 				s.vibes(t, freq, sec, 0.105 * level);
+				break;
+			case "nylon":
+				s.nylon(t, freq, sec, 0.15 * level, 0.23);
+				break;
+			case "piano":
+				s.piano(t, freq, sec, 0.145 * level);
+				break;
+			case "whistle":
+				s.whistle(t, freq, sec, 0.063 * level);
 				break;
 		}
 	}
@@ -1004,6 +1277,27 @@ export class Backing {
 				if (sixteenth === 2) s.shaker(t, inBar === 6 ? 0.12 : 0.07);
 				if (fever && sixteenth === 0) s.hat(t, 0.065);
 				if (fill) s.shaker(t, 0.11);
+				break;
+			case "bossa":
+				if (sixteenth === 2) s.shaker(t, 0.11, inBar === 10);
+				if (groove && sixteenth === 0) s.shaker(t, 0.055);
+				if ([0, 6, 12, 20, 26].includes(loopStep % 32))
+					s.knock(t, groove ? 0.34 : 0.19);
+				if (fever && backbeat) s.shaker(t, 0.15, true);
+				if (fill) s.knock(t, 0.2);
+				break;
+			case "folk":
+				if (inBar === 0 || inBar === 8) s.knock(t, 0.35);
+				if (backbeat) s.clap(t + 0.008, groove ? 0.23 : 0.13);
+				if (groove && sixteenth === 2) s.shaker(t, 0.12);
+				if (fever && sixteenth === 0) s.shaker(t, 0.08, true);
+				if (fill) s.knock(t, 0.25);
+				break;
+			case "brush":
+				if (sixteenth === 0) s.brush(t, backbeat ? 0.095 : 0.05);
+				if (groove && sixteenth === 2) s.shaker(t, 0.065);
+				if (fever && backbeat) s.knock(t, 0.22);
+				if (fill) s.brush(t, 0.04);
 				break;
 		}
 	}
