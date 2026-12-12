@@ -10,6 +10,7 @@ import { VOICE_CREDITS } from "../voice";
 
 const SONG_KEY = "pokodon.song";
 const SELECT_Y = 532;
+const START_LABEL = "ゲームをはじめる";
 const CHOICES = [RANDOM_SONG, ...SONGS.map((s) => s.id)];
 export const MUSIC_LABELS = {
 	open: "♪  曲だけ聴く",
@@ -72,11 +73,19 @@ export class TitleScene extends Phaser.Scene {
 		});
 
 		const btn = this.add.container(W / 2, 632);
+		const btnHalfWidth = 150;
+		const btnRadius = 30;
 		const bg = this.add.graphics();
 		bg.fillStyle(PAD_COLOR.don.base, 1);
-		bg.fillRoundedRect(-150, -30, 300, 60, 30);
+		bg.fillRoundedRect(
+			-btnHalfWidth,
+			-btnRadius,
+			btnHalfWidth * 2,
+			btnRadius * 2,
+			btnRadius,
+		);
 		const label = this.add
-			.text(0, 0, "タップしてはじめる", {
+			.text(0, 0, START_LABEL, {
 				fontFamily: FONT,
 				fontSize: "20px",
 				fontStyle: "900",
@@ -133,7 +142,7 @@ export class TitleScene extends Phaser.Scene {
 				this.renderSong();
 				title.setText("ポコドン・リズム").setY(110);
 				hint.setText("リズムよくボタンをおそう！").setY(172);
-				label.setText("タップしてはじめる");
+				label.setText(START_LABEL);
 				musicLabel.setText(MUSIC_LABELS.open);
 				pulse.resume();
 			} else {
@@ -194,9 +203,31 @@ export class TitleScene extends Phaser.Scene {
 			player = null;
 			this.scene.start("play", { conductor });
 		};
+		// 拡縮中もボタンの丸い両端まで見た目に合わせて判定する
+		const hitsStart = (ev: PointerEvent) => {
+			const x =
+				Math.abs(this.scale.transformX(ev.pageX) / ZOOM - btn.x) / btn.scaleX;
+			const y = (this.scale.transformY(ev.pageY) / ZOOM - btn.y) / btn.scaleY;
+			return (
+				Math.hypot(Math.max(0, x - (btnHalfWidth - btnRadius)), y) <= btnRadius
+			);
+		};
+		let startPress: { id: number; canceled: boolean } | null = null;
 		const onDown = (ev: PointerEvent) => {
-			if (!player || drag || modal.visible || !ev.isPrimary || ev.button !== 0)
+			if (
+				startPress ||
+				drag ||
+				modal.visible ||
+				!ev.isPrimary ||
+				ev.button !== 0
+			)
 				return;
+			if (hitsStart(ev)) {
+				canvas.setPointerCapture(ev.pointerId);
+				startPress = { id: ev.pointerId, canceled: false };
+				return;
+			}
+			if (!player) return;
 			const x = this.scale.transformX(ev.pageX) / ZOOM - record.x;
 			const y = this.scale.transformY(ev.pageY) / ZOOM - record.y;
 			const radius = Math.hypot(x, y);
@@ -206,6 +237,9 @@ export class TitleScene extends Phaser.Scene {
 			player.hold(ev.timeStamp);
 		};
 		const onMove = (ev: PointerEvent) => {
+			if (startPress?.id === ev.pointerId && !hitsStart(ev)) {
+				startPress.canceled = true;
+			}
 			if (!player || drag?.id !== ev.pointerId) return;
 			const x = this.scale.transformX(ev.pageX) / ZOOM - record.x;
 			const y = this.scale.transformY(ev.pageY) / ZOOM - record.y;
@@ -217,15 +251,24 @@ export class TitleScene extends Phaser.Scene {
 			drag.angle = angle;
 		};
 		const release = () => {
+			startPress = null;
 			if (!drag) return;
 			drag = null;
 			player?.release();
 			hint.setText(MUSIC_LABELS.playing);
 		};
 		const cancel = (ev: PointerEvent) => {
-			if (drag?.id === ev.pointerId) release();
+			if (drag?.id === ev.pointerId || startPress?.id === ev.pointerId)
+				release();
 		};
 		const onPointer = (ev: PointerEvent) => {
+			if (startPress) {
+				if (startPress.id !== ev.pointerId) return;
+				const clicked = !startPress.canceled && hitsStart(ev);
+				startPress = null;
+				if (clicked) start();
+				return;
+			}
 			if (drag) {
 				if (drag.id === ev.pointerId) {
 					onMove(ev);
@@ -246,14 +289,10 @@ export class TitleScene extends Phaser.Scene {
 				changeSong(-1);
 			} else if (arrows.next.contains(x, y)) {
 				changeSong(1);
-			} else if (player) {
-				if (Math.abs(x - btn.x) <= 150 && Math.abs(y - btn.y) <= 30) start();
-			} else {
-				start();
 			}
 		};
 		const onKey = (ev: KeyboardEvent) => {
-			if (drag) return;
+			if (drag || startPress) return;
 			if (modal.visible) {
 				if (ev.key === "Escape" || ev.key === "Enter") modal.setVisible(false);
 				return;
@@ -267,7 +306,7 @@ export class TitleScene extends Phaser.Scene {
 				if (!ev.repeat) toggleMusic();
 			} else if (player) {
 				if (!ev.repeat && (ev.key === " " || ev.key === "Enter")) start();
-			} else start();
+			}
 		};
 		const detach = () => {
 			canvas.removeEventListener("pointerdown", onDown);
